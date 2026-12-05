@@ -1706,6 +1706,59 @@ static bool SplitTrailingAttributes(const std::string &text, std::string &before
 // Deeper div openers stay text. Bounds the divs ParseBlocks checks per block.
 static constexpr size_t MAX_DIV_NESTING = 32;
 
+// CommonMark HTML block types 1-5: the end marker for a line opening one at
+// `at`, with `opener` set to the opener's length; "" for any other line. Type 1
+// returns "</" and ends at any of its four closing tags.
+static std::string HtmlBlockEndMarker(const std::string &line, size_t at, size_t &opener) {
+	std::string rest = line.substr(at);
+	std::transform(rest.begin(), rest.end(), rest.begin(),
+	               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	for (const char *tag : {"<script", "<pre", "<style", "<textarea"}) {
+		const size_t n = strlen(tag);
+		if (rest.compare(0, n, tag) == 0 &&
+		    (rest.size() == n || rest[n] == ' ' || rest[n] == '\t' || rest[n] == '>' || rest[n] == '\r')) {
+			opener = n;
+			return "</";
+		}
+	}
+	if (rest.compare(0, 4, "<!--") == 0) {
+		opener = 4;
+		return "-->";
+	}
+	if (rest.compare(0, 9, "<![cdata[") == 0) {
+		opener = 9;
+		return "]]>";
+	}
+	if (rest.compare(0, 2, "<?") == 0) {
+		opener = 2;
+		return "?>";
+	}
+	if (rest.size() > 2 && rest[1] == '!' && std::isalpha(static_cast<unsigned char>(rest[2]))) {
+		opener = 2;
+		return ">";
+	}
+	return "";
+}
+
+// Does `line`, from `from`, hold the end marker of an HTML block of types 1-5?
+static bool HtmlBlockEnds(const std::string &line, size_t from, const std::string &marker) {
+	if (from >= line.size()) {
+		return false;
+	}
+	std::string rest = line.substr(from);
+	if (marker != "</") {
+		return rest.find(marker) != std::string::npos;
+	}
+	std::transform(rest.begin(), rest.end(), rest.begin(),
+	               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	for (const char *close : {"</script>", "</pre>", "</style>", "</textarea>"}) {
+		if (rest.find(close) != std::string::npos) {
+			return true;
+		}
+	}
+	return false;
+}
+
 struct DivRange {
 	int open_line;
 	int close_line;
@@ -1763,6 +1816,7 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 	char fence_char = 0;
 	size_t fence_len = 0;
 	bool in_html = false;
+	std::string html_end; // types 1-5: the end marker ("" = ends at a blank line)
 	for (size_t idx = 0; idx < lines.size(); idx++) {
 		std::string &line = lines[idx];
 		const int line_no = static_cast<int>(idx) + 1;
@@ -1802,13 +1856,19 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 		if (fence_char != 0) {
 			continue;
 		}
-		// An HTML block (CommonMark types 6 and 7) runs to the next blank line.
+		// An HTML block is raw, so nothing in it is read. Types 1-5 (<script>,
+		// <pre>, <style>, <textarea>; <!--; <?; <!X; <![CDATA[) run to their end
+		// marker, which may be on the opening line; types 6 and 7 run to the next
+		// blank line. Any other line that opens with `<` is taken as 6 or 7, which
+		// at worst leaves a paragraph's attribute syntax as text.
 		if (in_html) {
-			in_html = !is_blank(line);
+			in_html = html_end.empty() ? !is_blank(line) : !HtmlBlockEnds(line, 0, html_end);
 			continue;
 		}
-		if (indent == 0 && !line.empty() && line[0] == '<') {
-			in_html = true;
+		if (indent < 4 && indent < line.size() && line[indent] == '<') {
+			size_t opener = 0;
+			html_end = HtmlBlockEndMarker(line, indent, opener);
+			in_html = html_end.empty() || !HtmlBlockEnds(line, indent + opener, html_end);
 			continue;
 		}
 		// ATX heading with trailing attributes.
