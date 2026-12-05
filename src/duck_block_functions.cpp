@@ -596,7 +596,8 @@ static bool IsPandocName(const string &s) {
 static string QuotePandocValue(const string &value) {
 	string out = "\"";
 	for (char c : value) {
-		if (c == '"' || c == '\\') {
+		// `{` too, so a value cannot hold an opener the reader tries (#125).
+		if (c == '"' || c == '\\' || c == '{') {
 			out += '\\';
 		}
 		out += c;

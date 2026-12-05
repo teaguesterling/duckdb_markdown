@@ -1682,12 +1682,15 @@ static bool SplitTrailingAttributes(const std::string &text, std::string &before
 		return false;
 	}
 	size_t pos = end - 1;
-	for (int tries = 0; pos > 0 && tries < MAX_ATTRIBUTE_OPENERS; tries++) {
+	// Only a `{` that could open the list counts as a try: the writer escapes a
+	// `{` inside a value as `\{`, and those must not use up the tries (#125).
+	for (int tries = 0; pos > 0 && tries < MAX_ATTRIBUTE_OPENERS;) {
 		pos = text.rfind('{', pos - 1);
 		if (pos == std::string::npos) {
 			return false;
 		}
 		if (pos == 0 || text[pos - 1] == ' ' || text[pos - 1] == '\t') {
+			tries++;
 			std::map<std::string, std::string> parsed;
 			if (ParsePandocAttributes(text.substr(pos + 1, end - 1 - pos - 1), parsed)) {
 				size_t keep = pos;
@@ -1854,6 +1857,7 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 	size_t fence_len = 0;
 	bool in_html = false;
 	std::string html_end; // types 1-5: the end marker ("" = ends at a blank line)
+	size_t skipped_divs = 0; // openers over MAX_DIV_NESTING, still to be closed
 	bool in_para = false; // the line before was paragraph text, as far as this pass knows
 	for (size_t idx = 0; idx < lines.size(); idx++) {
 		std::string &line = lines[idx];
@@ -1938,7 +1942,9 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 		std::string rest;
 		if (indent == 0 && colon_fence(line, rest)) {
 			if (rest.empty()) {
-				if (!open_divs.empty()) {
+				if (skipped_divs > 0) {
+					skipped_divs--; // closes an opener over the cap, which stayed text
+				} else if (!open_divs.empty()) {
 					found.divs.push_back({open_divs.back().first, line_no, open_divs.back().second});
 					blank_out[open_divs.back().first - 1] = true;
 					blank_out[idx] = true;
@@ -1948,9 +1954,12 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 				const bool after_break = idx == 0 || is_blank(lines[idx - 1]) || blank_out[idx - 1] ||
 				                         (!open_divs.empty() && open_divs.back().first == line_no - 1);
 				std::map<std::string, std::string> attrs;
-				if (after_break && open_divs.size() < MAX_DIV_NESTING &&
-				    ParsePandocAttributes(rest.substr(1, rest.size() - 2), attrs)) {
-					open_divs.emplace_back(line_no, attrs);
+				if (after_break && ParsePandocAttributes(rest.substr(1, rest.size() - 2), attrs)) {
+					if (open_divs.size() < MAX_DIV_NESTING && skipped_divs == 0) {
+						open_divs.emplace_back(line_no, attrs);
+					} else {
+						skipped_divs++;
+					}
 				}
 			}
 		}
