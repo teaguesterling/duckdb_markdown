@@ -119,6 +119,9 @@ std::vector<MarkdownSection> ParseSections(const std::string &markdown_str, int3
 std::string GenerateSectionId(const std::string &heading_text,
                               const std::unordered_map<std::string, int32_t> &id_counts);
 
+// The id ParseBlocks gives a heading whose text is this markdown (#120).
+std::string HeadingTextSlug(const std::string &heading_markdown);
+
 // Extract specific section by ID
 // include_subsections: true = 'full' mode, false = 'minimal' mode
 std::string ExtractSection(const std::string &markdown_str, const std::string &section_id,

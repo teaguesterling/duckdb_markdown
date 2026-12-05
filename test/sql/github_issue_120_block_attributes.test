@@ -1,0 +1,238 @@
+# name: test/sql/github_issue_120_block_attributes.test
+# description: #120 -- block attributes survive duck_blocks_to_md and read back
+# group: [sql]
+
+# duck_blocks_to_md dropped every attribute it did not render itself, so a log
+# exported to markdown kept only its messages (severity, file, line and code
+# were gone). Attributes the markdown syntax does not already carry now go out
+# in Pandoc's attribute syntax, and parse_markdown_to_duck_blocks reads them
+# back:
+#
+#   heading     ## Title {#id .class key="value"}
+#   code        ```lang {key="value"}
+#   paragraph   ::: {key="value"}      (a fenced div with no blank lines)
+#               text
+#               :::
+#   span        [text]{key="value"}    (write only: the reader keeps it as text)
+#
+# Attributes the syntax already carries are NOT repeated: heading_level, an id
+# equal to the slug the reader would derive, language and info_string. That is
+# what keeps a block with no other attributes byte-identical to before.
+
+require markdown
+
+statement ok
+CREATE MACRO blk(kd, et, c, lvl, a) AS {kind: kd, element_type: et, content: c, level: lvl, encoding: 'text',
+    attributes: a::MAP(VARCHAR, VARCHAR), element_order: 0};
+
+# -----------------------------------------------------------------------------
+# WRITER: the issue's repro, with the five attributes duckeye's log views put on
+# an event (severity, ref_file, ref_line, error_code, test_name). Each must be in
+# the markdown, in the order the map gives them.
+# -----------------------------------------------------------------------------
+query I
+SELECT duck_blocks_to_md([
+  blk('block', 'heading', 'cargo_build', 1, MAP{'heading_level': '1'}),
+  blk('block', 'paragraph', 'cannot find value x in this scope', 1,
+      MAP{'severity': 'error', 'ref_file': 'src/main.rs', 'ref_line': '3', 'error_code': 'E0425',
+           'test_name': 'tests::it_builds'})])
+ = E'# cargo_build\n\n::: {severity="error" ref_file="src/main.rs" ref_line="3" error_code="E0425" test_name="tests::it_builds"}\ncannot find value x in this scope\n:::\n\n';
+----
+true
+
+# WRITER: a heading carries id, classes and key-values in its own slot.
+query I
+SELECT duck_blocks_to_md([blk('block', 'heading', 'Title', 1,
+    MAP{'heading_level': '2', 'id': 'custom', 'class': 'note warn', 'owner': 'ops'})])
+ = E'## Title {#custom .note .warn owner="ops"}\n\n';
+----
+true
+
+# WRITER: an id the reader would derive anyway is not repeated.
+query I
+SELECT duck_blocks_to_md([blk('block', 'heading', 'Overview', 1, MAP{'heading_level': '1', 'id': 'overview'})])
+ = E'# Overview\n\n';
+----
+true
+
+# WRITER: a code block keeps its language word first, attributes after it.
+query I
+SELECT duck_blocks_to_md([blk('block', 'code', 'x = 1', 1, MAP{'language': 'python', 'k': 'v'})])
+ = E'```python {k="v"}\nx = 1\n```\n\n';
+----
+true
+
+# WRITER: a paragraph with an id and a class.
+query I
+SELECT duck_blocks_to_md([blk('block', 'paragraph', 'text', 1, MAP{'id': 'p1', 'class': 'log'})])
+ = E'::: {#p1 .log}\ntext\n:::\n\n';
+----
+true
+
+# WRITER: an inline span with an attribute becomes a bracketed span.
+query I
+SELECT duck_blocks_to_md([
+  blk('block', 'paragraph', '', 1, MAP{}),
+  blk('inline', 'text', 'A ', 2, MAP{}),
+  blk('inline', 'span', 'flagged', 2, MAP{'severity': 'warn'}),
+  blk('inline', 'text', ' word', 2, MAP{})])
+ = E'A [flagged]{severity="warn"} word\n\n';
+----
+true
+
+# WRITER: a value holding a quote and a backslash is escaped, not truncated.
+query I
+SELECT duck_blocks_to_md([blk('block', 'paragraph', 'q', 1, MAP{'msg': 'say "hi" \ ok'})])
+ = E'::: {msg="say \\"hi\\" \\\\ ok"}\nq\n:::\n\n';
+----
+true
+
+# -----------------------------------------------------------------------------
+# GUARDS: no attributes beyond the rendered ones -> output exactly as before.
+# These pass before the fix too; they fail if the fix adds bytes.
+# -----------------------------------------------------------------------------
+query I
+SELECT duck_blocks_to_md([
+  blk('block', 'heading', 'H', 1, MAP{'heading_level': '2'}),
+  blk('block', 'paragraph', 'p', 1, MAP{}),
+  blk('block', 'code', 'c', 1, MAP{'language': 'sql'})])
+ = E'## H\n\np\n\n```sql\nc\n```\n\n';
+----
+true
+
+query I
+SELECT duck_blocks_to_md([
+  blk('block', 'paragraph', '', 1, MAP{}),
+  blk('inline', 'text', 'A ', 2, MAP{}),
+  blk('inline', 'span', 'flagged', 2, MAP{}),
+  blk('inline', 'text', ' word', 2, MAP{})])
+ = E'A flagged word\n\n';
+----
+true
+
+# A reader-produced document (slug ids, language, info_string) renders as before.
+query I
+SELECT duck_blocks_to_md(parse_markdown_to_duck_blocks(
+  E'# Getting Started\n\nSome *text*.\n\n```sql title\nSELECT 1\n```\n'))
+ = E'# Getting Started\n\nSome *text*.\n\n```sql\nSELECT 1\n```\n\n';
+----
+true
+
+# A fence-looking line inside a code block is code, not a div.
+query I
+SELECT e.content = E'::: {k="v"}\nx\n:::' FROM (SELECT unnest(parse_markdown_to_duck_blocks(
+  E'```\n::: {k="v"}\nx\n:::\n```\n')) AS e) WHERE e.element_type = 'code';
+----
+true
+
+# -----------------------------------------------------------------------------
+# READER: the same syntax reads back into attributes.
+# -----------------------------------------------------------------------------
+query IIIII
+SELECT e.content, e.attributes['id'], e.attributes['class'], e.attributes['owner'], e.attributes['heading_level']
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'## Title {#custom .note .warn owner="ops"}\n')) AS e)
+WHERE e.element_type = 'heading';
+----
+Title	custom	note warn	ops	2
+
+query III
+SELECT e.content, e.attributes['language'], e.attributes['k']
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'```python {k="v"}\nx = 1\n```\n')) AS e)
+WHERE e.element_type = 'code';
+----
+x = 1	python	v
+
+query IIII
+SELECT count(*), any_value(e.content), any_value(e.attributes['severity']), any_value(e.attributes['ref_line'])
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(
+  E'::: {severity="error" ref_line="3"}\ncannot find value x\n:::\n')) AS e)
+WHERE e.element_type = 'paragraph';
+----
+1	cannot find value x	error	3
+
+query I
+SELECT e.attributes['msg']
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'::: {msg="say \\"hi\\" \\\\ ok"}\nq\n:::\n')) AS e)
+WHERE e.element_type = 'paragraph';
+----
+say "hi" \ ok
+
+# -----------------------------------------------------------------------------
+# ROUND TRIPS
+# -----------------------------------------------------------------------------
+
+# blocks -> md -> blocks: the issue's log facts come back.
+query IIIII
+SELECT e.attributes['severity'], e.attributes['ref_file'], e.attributes['ref_line'], e.attributes['error_code'],
+       e.attributes['test_name']
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  blk('block', 'heading', 'cargo_build', 1, MAP{'heading_level': '1'}),
+  blk('block', 'paragraph', 'cannot find value x in this scope', 1,
+      MAP{'severity': 'error', 'ref_file': 'src/main.rs', 'ref_line': '3', 'error_code': 'E0425',
+           'test_name': 'tests::it_builds'})]))) AS e)
+WHERE e.element_type = 'paragraph';
+----
+error	src/main.rs	3	E0425	tests::it_builds
+
+# md -> blocks -> md -> blocks: the markdown is a fixed point and every
+# attribute is still on its block after the second read.
+statement ok
+CREATE TABLE rt AS SELECT
+  E'## Title {#custom .note owner="ops"}\n\n```python {k="v"}\nx = 1\n```\n\n::: {msg="say \\"hi\\"" severity="error"}\ncannot find value x\n:::\n\n' AS src;
+
+query I
+SELECT duck_blocks_to_md(parse_markdown_to_duck_blocks(src)) = src FROM rt;
+----
+true
+
+query I
+SELECT duck_blocks_to_md(parse_markdown_to_duck_blocks(duck_blocks_to_md(parse_markdown_to_duck_blocks(src)))) = src FROM rt;
+----
+true
+
+query IIII
+SELECT e.element_type, e.content, e.attributes['owner'], coalesce(e.attributes['k'], e.attributes['msg'], e.attributes['id'])
+FROM rt, (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md(parse_markdown_to_duck_blocks(src)))) AS e)
+WHERE e.kind = 'block'
+ORDER BY e.element_order;
+----
+heading	Title	ops	custom
+code	x = 1	NULL	v
+paragraph	cannot find value x	NULL	say "hi"
+
+# -----------------------------------------------------------------------------
+# HTML BLOCKS ARE RAW. CommonMark types 1-5 (<!--, <pre>, <script>, <style>,
+# <textarea>, <?, <!X, <![CDATA[) run to their end marker, not to a blank line,
+# so a heading or fence line after a blank line inside one is still HTML. The
+# reader must not read attributes out of it (review of PR #121, finding 1).
+# -----------------------------------------------------------------------------
+query I
+SELECT parse_markdown_to_duck_blocks(E'<!--\nnote\n\n# Other {.y}\n-->\n')[1].content
+ = E'<!--\nnote\n\n# Other {.y}\n-->';
+----
+true
+
+query I
+SELECT parse_markdown_to_duck_blocks(E'<pre>\na\n\n::: {k=v}\nb\n:::\n</pre>\n')[1].content
+ = E'<pre>\na\n\n::: {k=v}\nb\n:::\n</pre>';
+----
+true
+
+# An HTML block may be indented up to three spaces.
+query I
+SELECT parse_markdown_to_duck_blocks(E'  <!--\nnote\n\n# Other {.y}\n-->\n')[1].content
+ = E'  <!--\nnote\n\n# Other {.y}\n-->';
+----
+true
+
+# -----------------------------------------------------------------------------
+# A BACKTICK IN A CODE ATTRIBUTE. A backtick fence's info string cannot hold a
+# backtick in CommonMark, so the block must still read back as one code block
+# with its content and attributes (review of PR #121, finding 2).
+# -----------------------------------------------------------------------------
+query IIII
+SELECT count(*), any_value(e.content), any_value(e.attributes['language']), any_value(e.attributes['file'])
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  blk('block', 'code', 'x = 1', 1, MAP{'language': 'py', 'file': 'a`b'})]))) AS e);
+----
+1	x = 1	py	a`b
