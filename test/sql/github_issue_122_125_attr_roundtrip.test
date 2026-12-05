@@ -159,6 +159,66 @@ WHERE e.content LIKE '<span>%';
 ----
 html	<span>|```c {.x}
 
+# Inside a list, block quote or table, a paragraph line is not a top-level
+# paragraph, so a <span> line at column 0 still opens an HTML block.
+
+# A lazy line in a list item is still inside the list: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'- a\nb\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a block quote: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'> a\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# A lazy line in a block quote is still inside the quote: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'> a\nb\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# A list item's second paragraph: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'- a\n\n  b\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After an ordered list item: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'1. a\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a table row: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'| a |\n|---|\n| b |\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# Guard: a paragraph after a list (past a blank line) is top-level, so <span>
+# is paragraph text and the heading below it keeps its attributes.
+query II
+SELECT e.element_type, e.attributes['class']
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'- a\n\nb\n<span>\n# H {.x}\n')) AS e)
+WHERE e.element_type = 'heading';
+----
+heading	x
+
 # -----------------------------------------------------------------------------
 # #125: the reader's caps on hostile input do not lose what the writer wrote.
 # -----------------------------------------------------------------------------
