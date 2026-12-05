@@ -982,10 +982,18 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 		// Fenced code block
 		// The language word stays first, as GitHub reads it; attributes follow.
 		// A backtick fence's info string cannot hold a backtick (CommonMark), so
-		// attributes with one take a tilde fence, which can.
+		// a language or attributes with one take a tilde fence, which can. The
+		// fence is one longer than the longest run of its character in the
+		// content, so no line of the content can close it (#122).
 		string language = GetAttribute(attributes, "language");
 		const string attrs = RenderPandocAttributes(attributes, {"language", "info_string"});
-		const string fence = attrs.find('`') == string::npos ? "```" : "~~~";
+		const char fence_char = (language + attrs).find('`') == string::npos ? '`' : '~';
+		size_t longest = 2, run = 0;
+		for (char c : content) {
+			run = c == fence_char ? run + 1 : 0;
+			longest = std::max(longest, run);
+		}
+		const string fence(longest + 1, fence_char);
 		result = fence + language + (attrs.empty() ? "" : " " + attrs) + "\n" + content + "\n" + fence + "\n\n";
 	} else if (element_type == Vocab::TYPE_BLOCKQUOTE) {
 		// Block quote - add > prefix to each line.
