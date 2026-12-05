@@ -1563,6 +1563,301 @@ static void EmitBlockChildren(cmark_node *container, int level, int32_t &order, 
 	}
 }
 
+//===--------------------------------------------------------------------===//
+// Pandoc attributes on blocks (#120)
+//===--------------------------------------------------------------------===//
+//
+// duck_blocks_to_md writes the attributes a block's own markdown cannot carry in
+// Pandoc's syntax: `# Title {#id .class key="value"}`, "```lang {key="value"}",
+// and a fenced div `::: {key="value"}` around a paragraph. cmark knows none of
+// it, so without this a round trip read the attributes back as literal text.
+//
+// Only the TOP-LEVEL blocks of a document are read: headings, code blocks, and
+// blocks inside a div. A heading or div nested in a list or quote keeps its
+// braces as text.
+
+static bool IsPandocNameChar(char c) {
+	return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == ':' || c == '.';
+}
+
+// The inside of `{...}`: `#id`, `.class` and `key=value` tokens separated by
+// whitespace, a value bare or quoted. Inside quotes a backslash escapes ASCII
+// punctuation, as in Pandoc; before any other character it is kept. Returns
+// false, and leaves `out` alone, unless EVERY token parses -- `{a}` or `{x y}`
+// in prose is not an attribute list.
+static bool ParsePandocAttributes(const std::string &s, std::map<std::string, std::string> &out) {
+	std::map<std::string, std::string> attrs;
+	std::string classes;
+	bool any = false;
+	size_t i = 0;
+	const size_t n = s.size();
+	while (true) {
+		while (i < n && (s[i] == ' ' || s[i] == '\t')) {
+			i++;
+		}
+		if (i >= n) {
+			break;
+		}
+		if (s[i] == '#' || s[i] == '.') {
+			const char sigil = s[i++];
+			const size_t start = i;
+			while (i < n && IsPandocNameChar(s[i])) {
+				i++;
+			}
+			if (i == start) {
+				return false;
+			}
+			const std::string name = s.substr(start, i - start);
+			if (sigil == '#') {
+				attrs["id"] = name;
+			} else {
+				classes += (classes.empty() ? "" : " ") + name;
+			}
+		} else {
+			const size_t start = i;
+			while (i < n && IsPandocNameChar(s[i])) {
+				i++;
+			}
+			if (i == start || i >= n || s[i] != '=') {
+				return false;
+			}
+			const std::string key = s.substr(start, i - start);
+			i++; // past '='
+			std::string value;
+			if (i < n && (s[i] == '"' || s[i] == '\'')) {
+				const char quote = s[i++];
+				bool closed = false;
+				while (i < n) {
+					const char c = s[i++];
+					if (c == '\\' && i < n && std::ispunct(static_cast<unsigned char>(s[i]))) {
+						value += s[i++];
+						continue;
+					}
+					if (c == quote) {
+						closed = true;
+						break;
+					}
+					value += c;
+				}
+				if (!closed) {
+					return false;
+				}
+			} else {
+				while (i < n && s[i] != ' ' && s[i] != '\t') {
+					value += s[i++];
+				}
+			}
+			attrs[key] = value;
+		}
+		any = true;
+		if (i < n && s[i] != ' ' && s[i] != '\t') {
+			return false;
+		}
+	}
+	if (!any) {
+		return false;
+	}
+	if (!classes.empty()) {
+		attrs["class"] = classes;
+	}
+	for (auto &kv : attrs) {
+		out[kv.first] = kv.second;
+	}
+	return true;
+}
+
+// `text {attrs}` -> `text` and the attributes. The brace must close the text and
+// follow whitespace or open it. Tried from the rightmost `{` leftwards, so a `{`
+// inside a quoted value does not end the search early.
+static bool SplitTrailingAttributes(const std::string &text, std::string &before,
+                                    std::map<std::string, std::string> &attrs) {
+	size_t end = text.size();
+	while (end > 0 && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r')) {
+		end--;
+	}
+	if (end == 0 || text[end - 1] != '}') {
+		return false;
+	}
+	size_t pos = end - 1;
+	while (pos > 0) {
+		pos = text.rfind('{', pos - 1);
+		if (pos == std::string::npos) {
+			return false;
+		}
+		if (pos == 0 || text[pos - 1] == ' ' || text[pos - 1] == '\t') {
+			std::map<std::string, std::string> parsed;
+			if (ParsePandocAttributes(text.substr(pos + 1, end - 1 - pos - 1), parsed)) {
+				size_t keep = pos;
+				while (keep > 0 && (text[keep - 1] == ' ' || text[keep - 1] == '\t')) {
+					keep--;
+				}
+				before = text.substr(0, keep);
+				attrs = parsed;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+struct DivRange {
+	int open_line;
+	int close_line;
+	std::map<std::string, std::string> attrs;
+};
+
+struct LineAttributes {
+	std::map<int, std::map<std::string, std::string>> blocks; // heading or code-fence line -> attributes
+	std::vector<DivRange> divs;                                 // ordered by open_line
+};
+
+// Takes the attribute syntax that cmark would read as text out of the source,
+// before cmark sees it, and records it by line. Every line keeps its place, so
+// cmark's start lines still index into what is recorded: a div fence becomes an
+// empty line, and a heading loses only its trailing `{...}`.
+//
+// Lines inside a fenced code block or an HTML block are left alone, and only a
+// line at column 0 is read: an indented one can belong to a list item, whose
+// blocks this does not reach, and its braces would be lost rather than read.
+static std::string ExtractLineAttributes(const std::string &body, LineAttributes &found) {
+	std::vector<std::string> lines;
+	{
+		size_t start = 0;
+		while (start <= body.size()) {
+			const size_t nl = body.find('\n', start);
+			if (nl == std::string::npos) {
+				lines.push_back(body.substr(start));
+				break;
+			}
+			lines.push_back(body.substr(start, nl - start));
+			start = nl + 1;
+		}
+	}
+	auto is_blank = [](const std::string &l) {
+		return l.find_first_not_of(" \t\r") == std::string::npos;
+	};
+	// A line of 3+ colons; `rest` is what follows them, trimmed.
+	auto colon_fence = [](const std::string &l, std::string &rest) {
+		size_t i = 0;
+		while (i < l.size() && l[i] == ':') {
+			i++;
+		}
+		if (i < 3) {
+			return false;
+		}
+		rest = l.substr(i);
+		const size_t first = rest.find_first_not_of(" \t\r");
+		const size_t last = rest.find_last_not_of(" \t\r");
+		rest = first == std::string::npos ? "" : rest.substr(first, last - first + 1);
+		return true;
+	};
+
+	std::vector<bool> blank_out(lines.size(), false);
+	std::vector<std::pair<int, std::map<std::string, std::string>>> open_divs;
+	char fence_char = 0;
+	size_t fence_len = 0;
+	bool in_html = false;
+	for (size_t idx = 0; idx < lines.size(); idx++) {
+		std::string &line = lines[idx];
+		const int line_no = static_cast<int>(idx) + 1;
+		const bool cr = !line.empty() && line.back() == '\r';
+		size_t indent = 0;
+		while (indent < line.size() && indent < 4 && line[indent] == ' ') {
+			indent++;
+		}
+		// Code fences, as CommonMark opens and closes them.
+		if (indent < 4 && indent < line.size() && (line[indent] == '`' || line[indent] == '~') && !in_html) {
+			const char c = line[indent];
+			size_t run = 0;
+			while (indent + run < line.size() && line[indent + run] == c) {
+				run++;
+			}
+			if (run >= 3) {
+				const std::string after = line.substr(indent + run);
+				if (fence_char == 0) {
+					if (c != '`' || after.find('`') == std::string::npos) {
+						fence_char = c;
+						fence_len = run;
+						// "```lang {attrs}": the info string keeps the language.
+						std::string before;
+						std::map<std::string, std::string> attrs;
+						if (indent == 0 && SplitTrailingAttributes(after, before, attrs)) {
+							line = line.substr(0, indent + run) + before + (cr ? "\r" : "");
+							found.blocks[line_no] = attrs;
+						}
+						continue;
+					}
+				} else if (c == fence_char && run >= fence_len && is_blank(after)) {
+					fence_char = 0;
+					continue;
+				}
+			}
+		}
+		if (fence_char != 0) {
+			continue;
+		}
+		// An HTML block (CommonMark types 6 and 7) runs to the next blank line.
+		if (in_html) {
+			in_html = !is_blank(line);
+			continue;
+		}
+		if (indent == 0 && !line.empty() && line[0] == '<') {
+			in_html = true;
+			continue;
+		}
+		// ATX heading with trailing attributes.
+		if (indent == 0 && !line.empty() && line[0] == '#') {
+			size_t hashes = 0;
+			while (hashes < line.size() && line[hashes] == '#') {
+				hashes++;
+			}
+			if (hashes <= 6 && hashes < line.size() && (line[hashes] == ' ' || line[hashes] == '\t')) {
+				std::string before;
+				std::map<std::string, std::string> attrs;
+				if (SplitTrailingAttributes(line.substr(hashes), before, attrs)) {
+					line = line.substr(0, hashes) + before + (cr ? "\r" : "");
+					found.blocks[line_no] = attrs;
+				}
+			}
+			continue;
+		}
+		// Fenced div. It opens only after a blank line (or another fence), as a
+		// paragraph would otherwise swallow the line.
+		std::string rest;
+		if (indent == 0 && colon_fence(line, rest)) {
+			if (rest.empty()) {
+				if (!open_divs.empty()) {
+					found.divs.push_back({open_divs.back().first, line_no, open_divs.back().second});
+					blank_out[open_divs.back().first - 1] = true;
+					blank_out[idx] = true;
+					open_divs.pop_back();
+				}
+			} else if (rest.size() >= 2 && rest.front() == '{' && rest.back() == '}') {
+				const bool after_break = idx == 0 || is_blank(lines[idx - 1]) || blank_out[idx - 1] ||
+				                         (!open_divs.empty() && open_divs.back().first == line_no - 1);
+				std::map<std::string, std::string> attrs;
+				if (after_break && ParsePandocAttributes(rest.substr(1, rest.size() - 2), attrs)) {
+					open_divs.emplace_back(line_no, attrs);
+				}
+			}
+		}
+	}
+	std::sort(found.divs.begin(), found.divs.end(),
+	          [](const DivRange &a, const DivRange &b) { return a.open_line < b.open_line; });
+
+	std::string out;
+	out.reserve(body.size());
+	for (size_t idx = 0; idx < lines.size(); idx++) {
+		if (!blank_out[idx]) {
+			out += lines[idx];
+		}
+		if (idx + 1 < lines.size()) {
+			out += '\n';
+		}
+	}
+	return out;
+}
+
 std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool structured_inlines) {
 	std::vector<MarkdownBlock> blocks;
 
@@ -1650,7 +1945,9 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 	}
 
 	// Strip frontmatter before parsing with cmark
-	std::string body = StripFrontmatter(markdown_str);
+	// #120: Pandoc attribute syntax comes out of the source before cmark sees it.
+	LineAttributes line_attrs;
+	std::string body = ExtractLineAttributes(StripFrontmatter(markdown_str), line_attrs);
 
 	// Parse with cmark-gfm (with extensions for tables)
 	EnsureCmarkExtensionsRegistered();
@@ -1676,6 +1973,7 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 	while (child) {
 		cmark_node_type node_type = cmark_node_get_type(child);
 		MarkdownBlock block;
+		const size_t first_emitted = blocks.size(); // #120: a direct emitter's container lands here
 		block.encoding = "text";
 		block.level = 1; // Document-level blocks have level=1
 		block.block_order = block_order++;
@@ -1925,9 +2223,35 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 		}
 		}
 
+		// #120: attributes ExtractLineAttributes took out, by the block's first
+		// line. Applied last, so an explicit `#id` replaces the derived slug.
+		// Outer divs first, so an inner div's value wins. A list or quote emits
+		// itself, so its div attributes go on the container it pushed first:
+		// the fences are already gone from the source, and skipping it would
+		// lose them.
+		const int start_line = cmark_node_get_start_line(child);
+		MarkdownBlock *target = &block;
+		if (emitted_directly) {
+			target = first_emitted < blocks.size() ? &blocks[first_emitted] : nullptr;
+		}
+		for (const auto &div : line_attrs.divs) {
+			if (target && div.open_line < start_line && start_line < div.close_line) {
+				for (const auto &kv : div.attrs) {
+					target->attributes[kv.first] = kv.second;
+				}
+			}
+		}
 		if (emitted_directly) {
 			child = cmark_node_next(child);
 			continue;
+		}
+		if (node_type == CMARK_NODE_HEADING || node_type == CMARK_NODE_CODE_BLOCK) {
+			auto own = line_attrs.blocks.find(start_line);
+			if (own != line_attrs.blocks.end()) {
+				for (const auto &kv : own->second) {
+					block.attributes[kv.first] = kv.second;
+				}
+			}
 		}
 		blocks.push_back(block);
 		if (emit_inlines) {
