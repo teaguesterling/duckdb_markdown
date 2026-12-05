@@ -1703,6 +1703,17 @@ static bool SplitTrailingAttributes(const std::string &text, std::string &before
 	return false;
 }
 
+// Where the reader would take `text`'s trailing `{...}` as attributes: the
+// position of its `{`, or npos. The writer escapes that brace (#123).
+size_t TrailingAttributesStart(const std::string &text) {
+	std::string before;
+	std::map<std::string, std::string> attrs;
+	if (!SplitTrailingAttributes(text, before, attrs)) {
+		return std::string::npos;
+	}
+	return text.find('{', before.size());
+}
+
 // Deeper div openers stay text. Bounds the divs ParseBlocks checks per block.
 static constexpr size_t MAX_DIV_NESTING = 32;
 

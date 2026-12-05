@@ -955,7 +955,13 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 			carried.insert("id");
 		}
 		const string attrs = RenderPandocAttributes(attributes, carried);
-		result = string(heading_level, '#') + " " + content + (attrs.empty() ? "" : " " + attrs) + "\n\n";
+		// Text that ends like an attribute list is escaped, so it stays text (#123).
+		string text = content;
+		const size_t brace = markdown_utils::TrailingAttributesStart(text);
+		if (brace != string::npos) {
+			text.insert(brace, "\\");
+		}
+		result = string(heading_level, '#') + " " + text + (attrs.empty() ? "" : " " + attrs) + "\n\n";
 	} else if (element_type == Vocab::TYPE_PLAIN) {
 		// Pandoc's Plain: a text run with NO paragraph semantics, so no blank line
 		// after it. That single newline is the entire difference between a tight
@@ -976,8 +982,23 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 	} else if (element_type == Vocab::TYPE_PARAGRAPH) {
 		// Plain paragraph; one with attributes goes in a fenced div (#120). The
 		// fences take no blank lines, so the div reads back as one paragraph.
+		// A text line that opens with `:::` is escaped, so the reader does not
+		// take it for a div fence (#123); cmark reads `\:` as a colon.
 		const string attrs = RenderPandocAttributes(attributes, {});
-		result = attrs.empty() ? content + "\n\n" : "::: " + attrs + "\n" + content + "\n:::\n\n";
+		string text;
+		size_t line_start = 0;
+		while (line_start <= content.size()) {
+			if (content.compare(line_start, 3, ":::") == 0) {
+				text += '\\';
+			}
+			const size_t nl = content.find('\n', line_start);
+			text += content.substr(line_start, nl == string::npos ? string::npos : nl + 1 - line_start);
+			if (nl == string::npos) {
+				break;
+			}
+			line_start = nl + 1;
+		}
+		result = attrs.empty() ? text + "\n\n" : "::: " + attrs + "\n" + text + "\n:::\n\n";
 	} else if (element_type == Vocab::TYPE_CODE) {
 		// Fenced code block
 		// The language word stays first, as GitHub reads it; attributes follow.
