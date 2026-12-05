@@ -114,6 +114,51 @@ WHERE e.element_type = 'heading';
 ----
 0
 
+# A type 7 tag line opens an HTML block after any line that is not paragraph
+# text (cmark: blocks.c, `cont_type != CMARK_NODE_PARAGRAPH`). The attribute
+# syntax on the next line is raw HTML, so it stays in the block as text.
+
+# After a thematic break: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'***\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After indented code: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'    code\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a setext underline: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'T\n===\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a list item: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'- a\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a thematic break: a code-fence line inside the HTML block keeps its
+# attributes as text too.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'***\n<span>\n```c {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|```c {.x}
+
 # -----------------------------------------------------------------------------
 # #125: the reader's caps on hostile input do not lose what the writer wrote.
 # -----------------------------------------------------------------------------
