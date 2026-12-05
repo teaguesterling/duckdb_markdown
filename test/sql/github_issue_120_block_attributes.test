@@ -1,7 +1,7 @@
 # name: test/sql/github_issue_120_block_attributes.test
 # description: #120 -- block attributes survive duck_blocks_to_md and read back
 # group: [sql]
-#
+
 # duck_blocks_to_md dropped every attribute it did not render itself, so a log
 # exported to markdown kept only its messages (severity, file, line and code
 # were gone). Attributes the markdown syntax does not already carry now go out
@@ -199,3 +199,40 @@ ORDER BY e.element_order;
 heading	Title	ops	custom
 code	x = 1	NULL	v
 paragraph	cannot find value x	NULL	say "hi"
+
+# -----------------------------------------------------------------------------
+# HTML BLOCKS ARE RAW. CommonMark types 1-5 (<!--, <pre>, <script>, <style>,
+# <textarea>, <?, <!X, <![CDATA[) run to their end marker, not to a blank line,
+# so a heading or fence line after a blank line inside one is still HTML. The
+# reader must not read attributes out of it (review of PR #121, finding 1).
+# -----------------------------------------------------------------------------
+query I
+SELECT parse_markdown_to_duck_blocks(E'<!--\nnote\n\n# Other {.y}\n-->\n')[1].content
+ = E'<!--\nnote\n\n# Other {.y}\n-->';
+----
+true
+
+query I
+SELECT parse_markdown_to_duck_blocks(E'<pre>\na\n\n::: {k=v}\nb\n:::\n</pre>\n')[1].content
+ = E'<pre>\na\n\n::: {k=v}\nb\n:::\n</pre>';
+----
+true
+
+# An HTML block may be indented up to three spaces.
+query I
+SELECT parse_markdown_to_duck_blocks(E'  <!--\nnote\n\n# Other {.y}\n-->\n')[1].content
+ = E'  <!--\nnote\n\n# Other {.y}\n-->';
+----
+true
+
+# -----------------------------------------------------------------------------
+# A BACKTICK IN A CODE ATTRIBUTE. A backtick fence's info string cannot hold a
+# backtick in CommonMark, so the block must still read back as one code block
+# with its content and attributes (review of PR #121, finding 2).
+# -----------------------------------------------------------------------------
+query IIII
+SELECT count(*), any_value(e.content), any_value(e.attributes['language']), any_value(e.attributes['file'])
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  blk('block', 'code', 'x = 1', 1, MAP{'language': 'py', 'file': 'a`b'})]))) AS e);
+----
+1	x = 1	py	a`b
