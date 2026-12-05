@@ -1759,14 +1759,13 @@ static std::string HtmlBlockEndMarker(const std::string &line, size_t at, size_t
 // paragraph (#124).
 static bool OpensHtmlBlockType6(const std::string &line, size_t at) {
 	static const std::set<std::string> TAGS {
-	    "address", "article",  "aside",    "base",     "basefont", "blockquote", "body",     "caption",
-	    "center",  "col",      "colgroup", "dd",       "details",  "dialog",     "dir",      "div",
-	    "dl",      "dt",       "fieldset", "figcaption", "figure", "footer",     "form",     "frame",
-	    "frameset", "h1",      "h2",       "h3",       "h4",       "h5",         "h6",       "head",
-	    "header",  "hr",       "html",     "iframe",   "legend",   "li",         "link",     "main",
-	    "menu",    "menuitem", "nav",      "noframes", "ol",       "optgroup",   "option",   "p",
-	    "param",   "section",  "source",   "summary",  "table",    "tbody",      "td",       "tfoot",
-	    "th",      "thead",    "title",    "tr",       "track",    "ul"};
+	    "address",  "article",    "aside",  "base",    "basefont", "blockquote", "body",     "caption",  "center",
+	    "col",      "colgroup",   "dd",     "details", "dialog",   "dir",        "div",      "dl",       "dt",
+	    "fieldset", "figcaption", "figure", "footer",  "form",     "frame",      "frameset", "h1",       "h2",
+	    "h3",       "h4",         "h5",     "h6",      "head",     "header",     "hr",       "html",     "iframe",
+	    "legend",   "li",         "link",   "main",    "menu",     "menuitem",   "nav",      "noframes", "ol",
+	    "optgroup", "option",     "p",      "param",   "section",  "source",     "summary",  "table",    "tbody",
+	    "td",       "tfoot",      "th",     "thead",   "title",    "tr",         "track",    "ul"};
 	size_t i = at + 1;
 	if (i < line.size() && line[i] == '/') {
 		i++;
@@ -1856,9 +1855,9 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 	char fence_char = 0;
 	size_t fence_len = 0;
 	bool in_html = false;
-	std::string html_end; // types 1-5: the end marker ("" = ends at a blank line)
+	std::string html_end;    // types 1-5: the end marker ("" = ends at a blank line)
 	size_t skipped_divs = 0; // openers over MAX_DIV_NESTING, still to be closed
-	bool in_para = false; // the line before was paragraph text, as far as this pass knows
+	bool in_para = false;    // the line before was paragraph text, as far as this pass knows
 	for (size_t idx = 0; idx < lines.size(); idx++) {
 		std::string &line = lines[idx];
 		const int line_no = static_cast<int>(idx) + 1;
