@@ -122,6 +122,9 @@ std::string GenerateSectionId(const std::string &heading_text,
 // The id ParseBlocks gives a heading whose text is this markdown (#120).
 std::string HeadingTextSlug(const std::string &heading_markdown);
 
+// The position of the `{` the reader would read as trailing attributes, or npos.
+size_t TrailingAttributesStart(const std::string &text);
+
 // Extract specific section by ID
 // include_subsections: true = 'full' mode, false = 'minimal' mode
 std::string ExtractSection(const std::string &markdown_str, const std::string &section_id,

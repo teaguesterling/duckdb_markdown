@@ -1,0 +1,246 @@
+# name: test/sql/github_issue_122_125_attr_roundtrip.test
+# description: #122-#125 -- block content and attributes survive duck_blocks_to_md and read back
+# group: [sql]
+
+# The #120 attribute syntax added markup that block CONTENT can imitate or
+# break. The writer must size and escape what it writes, so that
+# blocks -> md -> blocks returns the same blocks; and the reader must find the
+# same block boundaries as cmark.
+
+require markdown
+
+statement ok
+CREATE MACRO blk(kd, et, c, lvl, a) AS {kind: kd, element_type: et, content: c, level: lvl, encoding: 'text',
+    attributes: a::MAP(VARCHAR, VARCHAR), element_order: 0};
+
+# blocks -> md -> blocks, as a table of the blocks read back.
+statement ok
+CREATE MACRO rt(b) AS TABLE
+    SELECT e.* FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md(b))) AS e);
+
+# -----------------------------------------------------------------------------
+# #122: the code fence is sized to the content. A fence line inside the code
+# must not close the block, and a backtick in the language must not turn the
+# block into a paragraph.
+# -----------------------------------------------------------------------------
+
+# The fence is one longer than the longest run of its character.
+query I
+SELECT duck_blocks_to_md([blk('block', 'code', E'x\n```\ny', 1, MAP{'language': 'py'})])
+ = E'````py\nx\n```\ny\n````\n\n';
+----
+true
+
+query III
+SELECT count(*), replace(any_value(content), E'\n', '|'), any_value(attributes['language'])
+FROM rt([blk('block', 'code', E'x\n```\ny', 1, MAP{'language': 'py'})]);
+----
+1	x|```|y	py
+
+# A tilde fence (taken for a backtick in an attribute) is sized the same way.
+query IIII
+SELECT count(*), replace(any_value(content), E'\n', '|'), any_value(attributes['language']), any_value(attributes['file'])
+FROM rt([blk('block', 'code', E'x\n~~~\ny', 1, MAP{'language': 'py', 'file': 'a`b'})]);
+----
+1	x|~~~|y	py	a`b
+
+# A backtick in the language takes the tilde fence too.
+query IIII
+SELECT count(*), any_value(element_type), any_value(content), any_value(attributes['language'])
+FROM rt([blk('block', 'code', 'x', 1, MAP{'language': 'p`y'})]);
+----
+1	code	x	p`y
+
+# -----------------------------------------------------------------------------
+# #123: content that reads as attribute syntax is escaped, so it stays content.
+# -----------------------------------------------------------------------------
+
+# A heading whose text ends like an attribute list.
+query I
+SELECT duck_blocks_to_md([blk('block', 'heading', 'Set {x=1}', 1, MAP{'heading_level': '1'})])
+ = E'# Set \\{x=1}\n\n';
+----
+true
+
+query III
+SELECT count(*), any_value(content), any_value(attributes['x'])
+FROM rt([blk('block', 'heading', 'Set {x=1}', 1, MAP{'heading_level': '1'})]);
+----
+1	Set {x=1}	NULL
+
+# A `:::` line in a paragraph with attributes must not close its div early.
+query III
+SELECT count(*) FILTER (element_type = 'paragraph'),
+       any_value(attributes['k']) FILTER (element_type = 'paragraph'),
+       string_agg(content, '' ORDER BY element_order) FILTER (element_type = 'text')
+FROM rt([blk('block', 'paragraph', E'a\n:::\nb', 1, MAP{'k': 'v'})]);
+----
+1	v	a ::: b
+
+# A paragraph WITHOUT attributes whose text looks like a div gets none.
+query I
+SELECT count(*) FROM rt([blk('block', 'paragraph', E'::: {x="1"}\ntext\n:::', 1, MAP{})])
+WHERE attributes['x'] IS NOT NULL;
+----
+0
+
+# -----------------------------------------------------------------------------
+# #124: the reader's pre-pass ends and opens HTML blocks where cmark does.
+# -----------------------------------------------------------------------------
+
+# `<!-->` opens and closes a comment on one line (the end marker may overlap
+# the opener), so the heading after it is read.
+query II
+SELECT e.content, e.attributes['class']
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'<!-->\n\n# H {.x}\n')) AS e)
+WHERE e.element_type = 'heading';
+----
+H	x
+
+# A type 7 tag line (<span>) cannot interrupt a paragraph: it is paragraph
+# text, and the heading after it is read.
+query II
+SELECT e.content, e.attributes['class']
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'para\n  <span>\n# H {.x}\n')) AS e)
+WHERE e.element_type = 'heading';
+----
+H	x
+
+# GUARD: a type 6 tag line (<div>) does interrupt a paragraph, and its HTML
+# block runs to the blank line, so the heading line is raw HTML.
+query I
+SELECT count(*) FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'para\n<div>\n# H {.x}\n')) AS e)
+WHERE e.element_type = 'heading';
+----
+0
+
+# A type 7 tag line opens an HTML block after any line that is not paragraph
+# text (cmark: blocks.c, `cont_type != CMARK_NODE_PARAGRAPH`). The attribute
+# syntax on the next line is raw HTML, so it stays in the block as text.
+
+# After a thematic break: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'***\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After indented code: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'    code\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a setext underline: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'T\n===\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a list item: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'- a\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a thematic break: a code-fence line inside the HTML block keeps its
+# attributes as text too.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'***\n<span>\n```c {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|```c {.x}
+
+# Inside a list, block quote or table, a paragraph line is not a top-level
+# paragraph, so a <span> line at column 0 still opens an HTML block.
+
+# A lazy line in a list item is still inside the list: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'- a\nb\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a block quote: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'> a\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# A lazy line in a block quote is still inside the quote: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'> a\nb\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# A list item's second paragraph: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'- a\n\n  b\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After an ordered list item: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'1. a\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# After a table row: <span> opens an HTML block.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'| a |\n|---|\n| b |\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# Guard: a paragraph after a list (past a blank line) is top-level, so <span>
+# is paragraph text and the heading below it keeps its attributes.
+query II
+SELECT e.element_type, e.attributes['class']
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'- a\n\nb\n<span>\n# H {.x}\n')) AS e)
+WHERE e.element_type = 'heading';
+----
+heading	x
+
+# -----------------------------------------------------------------------------
+# #125: the reader's caps on hostile input do not lose what the writer wrote.
+# -----------------------------------------------------------------------------
+
+# A value with many ` {` in a heading's attribute list.
+query II
+SELECT count(*), any_value(attributes['msg'])
+FROM rt([blk('block', 'heading', 'T', 1,
+    MAP{'heading_level': '1', 'msg': 'a {b {c {d {e {f {g {h {i {j {k'})]);
+----
+1	a {b {c {d {e {f {g {h {i {j {k
+
+# 32 nested divs, then a 33rd opener over the nesting cap. That opener stays
+# text, so its closer must not close the 32nd div.
+statement ok
+CREATE TABLE deep AS SELECT
+  (SELECT string_agg('::: {d' || i || '="' || i || '"}', E'\n' ORDER BY i) FROM range(1, 33) t(i))
+  || E'\n::: {d33="33"}\ninner\n:::\n\nafter\n' || repeat(E':::\n', 32) AS src;
+
+query III
+SELECT e.attributes['d1'], e.attributes['d32'], e.attributes['d33']
+FROM deep, (SELECT unnest(parse_markdown_to_duck_blocks(src)) AS e)
+WHERE e.element_type = 'paragraph' AND e.content = 'after';
+----
+1	32	NULL

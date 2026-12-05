@@ -1682,12 +1682,15 @@ static bool SplitTrailingAttributes(const std::string &text, std::string &before
 		return false;
 	}
 	size_t pos = end - 1;
-	for (int tries = 0; pos > 0 && tries < MAX_ATTRIBUTE_OPENERS; tries++) {
+	// Only a `{` that could open the list counts as a try: the writer escapes a
+	// `{` inside a value as `\{`, and those must not use up the tries (#125).
+	for (int tries = 0; pos > 0 && tries < MAX_ATTRIBUTE_OPENERS;) {
 		pos = text.rfind('{', pos - 1);
 		if (pos == std::string::npos) {
 			return false;
 		}
 		if (pos == 0 || text[pos - 1] == ' ' || text[pos - 1] == '\t') {
+			tries++;
 			std::map<std::string, std::string> parsed;
 			if (ParsePandocAttributes(text.substr(pos + 1, end - 1 - pos - 1), parsed)) {
 				size_t keep = pos;
@@ -1701,6 +1704,17 @@ static bool SplitTrailingAttributes(const std::string &text, std::string &before
 		}
 	}
 	return false;
+}
+
+// Where the reader would take `text`'s trailing `{...}` as attributes: the
+// position of its `{`, or npos. The writer escapes that brace (#123).
+size_t TrailingAttributesStart(const std::string &text) {
+	std::string before;
+	std::map<std::string, std::string> attrs;
+	if (!SplitTrailingAttributes(text, before, attrs)) {
+		return std::string::npos;
+	}
+	return text.find('{', before.size());
 }
 
 // Deeper div openers stay text. Bounds the divs ParseBlocks checks per block.
@@ -1738,6 +1752,31 @@ static std::string HtmlBlockEndMarker(const std::string &line, size_t at, size_t
 		return ">";
 	}
 	return "";
+}
+
+// Does `line` open a CommonMark type 6 HTML block (a block-level tag name, as
+// in CommonMark 0.29) at `at`? Only type 6, not type 7, can interrupt a
+// paragraph (#124).
+static bool OpensHtmlBlockType6(const std::string &line, size_t at) {
+	static const std::set<std::string> TAGS {
+	    "address",  "article",    "aside",  "base",    "basefont", "blockquote", "body",     "caption",  "center",
+	    "col",      "colgroup",   "dd",     "details", "dialog",   "dir",        "div",      "dl",       "dt",
+	    "fieldset", "figcaption", "figure", "footer",  "form",     "frame",      "frameset", "h1",       "h2",
+	    "h3",       "h4",         "h5",     "h6",      "head",     "header",     "hr",       "html",     "iframe",
+	    "legend",   "li",         "link",   "main",    "menu",     "menuitem",   "nav",      "noframes", "ol",
+	    "optgroup", "option",     "p",      "param",   "section",  "source",     "summary",  "table",    "tbody",
+	    "td",       "tfoot",      "th",     "thead",   "title",    "tr",         "track",    "ul"};
+	size_t i = at + 1;
+	if (i < line.size() && line[i] == '/') {
+		i++;
+	}
+	std::string name;
+	while (i < line.size() && std::isalnum(static_cast<unsigned char>(line[i]))) {
+		name += static_cast<char>(std::tolower(static_cast<unsigned char>(line[i++])));
+	}
+	const bool ends = i == line.size() || line[i] == ' ' || line[i] == '\t' || line[i] == '>' || line[i] == '\r' ||
+	                  line.compare(i, 2, "/>") == 0;
+	return ends && TAGS.count(name) > 0;
 }
 
 // Does `line`, from `from`, hold the end marker of an HTML block of types 1-5?
@@ -1810,17 +1849,57 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 		rest = first == std::string::npos ? "" : rest.substr(first, last - first + 1);
 		return true;
 	};
+	// A line made only of `c` (at least `min` of them) and spaces.
+	auto only_marker = [](const std::string &l, size_t from, char c, size_t min) {
+		size_t n = 0;
+		for (size_t i = from; i < l.size(); i++) {
+			if (l[i] == c) {
+				n++;
+			} else if (l[i] != ' ' && l[i] != '\t' && l[i] != '\r') {
+				return false;
+			}
+		}
+		return n >= min;
+	};
+	// A list item or block quote line, or a table's delimiter row: it opens a
+	// container, and a paragraph inside one is not top-level text.
+	auto opens_container = [](const std::string &l, size_t indent) {
+		if (indent >= 4 || indent >= l.size()) {
+			return false;
+		}
+		auto marker_end = [&](size_t i) {
+			return i == l.size() || l[i] == ' ' || l[i] == '\t' || l[i] == '\r';
+		};
+		const char c = l[indent];
+		if (c == '>' || ((c == '-' || c == '*' || c == '+') && marker_end(indent + 1))) {
+			return true;
+		}
+		size_t d = indent;
+		while (d < l.size() && d - indent < 9 && l[d] >= '0' && l[d] <= '9') {
+			d++;
+		}
+		if (d > indent && d < l.size() && (l[d] == '.' || l[d] == ')') && marker_end(d + 1)) {
+			return true;
+		}
+		return l.find('|') != std::string::npos && l.find('-') != std::string::npos &&
+		       l.find_first_not_of("|:- \t\r") == std::string::npos;
+	};
 
 	std::vector<bool> blank_out(lines.size(), false);
 	std::vector<std::pair<int, std::map<std::string, std::string>>> open_divs;
 	char fence_char = 0;
 	size_t fence_len = 0;
 	bool in_html = false;
-	std::string html_end; // types 1-5: the end marker ("" = ends at a blank line)
+	std::string html_end;      // types 1-5: the end marker ("" = ends at a blank line)
+	size_t skipped_divs = 0;   // openers over MAX_DIV_NESTING, still to be closed
+	bool in_para = false;      // the line before was top-level paragraph text, as far as this pass knows
+	bool in_container = false; // a list, block quote or table may still be open
 	for (size_t idx = 0; idx < lines.size(); idx++) {
 		std::string &line = lines[idx];
 		const int line_no = static_cast<int>(idx) + 1;
 		const bool cr = !line.empty() && line.back() == '\r';
+		const bool prev_para = in_para;
+		in_para = false;
 		size_t indent = 0;
 		while (indent < line.size() && indent < 4 && line[indent] == ' ') {
 			indent++;
@@ -1865,11 +1944,17 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 			in_html = html_end.empty() ? !is_blank(line) : !HtmlBlockEnds(line, 0, html_end);
 			continue;
 		}
+		// The end marker is looked for from the line's start, as cmark does, so
+		// `<!-->` opens and closes a comment. A type 7 line cannot interrupt a
+		// paragraph, so after paragraph text it is text (#124).
 		if (indent < 4 && indent < line.size() && line[indent] == '<') {
 			size_t opener = 0;
-			html_end = HtmlBlockEndMarker(line, indent, opener);
-			in_html = html_end.empty() || !HtmlBlockEnds(line, indent + opener, html_end);
-			continue;
+			const std::string end = HtmlBlockEndMarker(line, indent, opener);
+			if (!end.empty() || !prev_para || OpensHtmlBlockType6(line, indent)) {
+				html_end = end;
+				in_html = html_end.empty() || !HtmlBlockEnds(line, indent, html_end);
+				continue;
+			}
 		}
 		// ATX heading with trailing attributes.
 		if (indent == 0 && !line.empty() && line[0] == '#') {
@@ -1892,7 +1977,9 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 		std::string rest;
 		if (indent == 0 && colon_fence(line, rest)) {
 			if (rest.empty()) {
-				if (!open_divs.empty()) {
+				if (skipped_divs > 0) {
+					skipped_divs--; // closes an opener over the cap, which stayed text
+				} else if (!open_divs.empty()) {
 					found.divs.push_back({open_divs.back().first, line_no, open_divs.back().second});
 					blank_out[open_divs.back().first - 1] = true;
 					blank_out[idx] = true;
@@ -1902,12 +1989,31 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 				const bool after_break = idx == 0 || is_blank(lines[idx - 1]) || blank_out[idx - 1] ||
 				                         (!open_divs.empty() && open_divs.back().first == line_no - 1);
 				std::map<std::string, std::string> attrs;
-				if (after_break && open_divs.size() < MAX_DIV_NESTING &&
-				    ParsePandocAttributes(rest.substr(1, rest.size() - 2), attrs)) {
-					open_divs.emplace_back(line_no, attrs);
+				if (after_break && ParsePandocAttributes(rest.substr(1, rest.size() - 2), attrs)) {
+					if (open_divs.size() < MAX_DIV_NESTING && skipped_divs == 0) {
+						open_divs.emplace_back(line_no, attrs);
+					} else {
+						skipped_divs++;
+					}
 				}
 			}
 		}
+		// cmark opens a type 7 block after any line that is not top-level paragraph
+		// text (blocks.c: `cont_type != CMARK_NODE_PARAGRAPH`). So in_para is set
+		// only when the line is sure to be one; when unsure, the next `<` line is
+		// taken as HTML, which at worst leaves attribute syntax as text. A div
+		// fence line is removed before cmark sees it, so it is not text either.
+		const bool after_blank = idx == 0 || is_blank(lines[idx - 1]) || blank_out[idx - 1];
+		if (opens_container(line, indent)) {
+			in_container = true;
+		} else if (indent == 0 && after_blank && !is_blank(line)) {
+			in_container = false;
+		}
+		const bool not_text = in_container || (indent >= 4 && !prev_para) || only_marker(line, indent, '*', 3) ||
+		                      only_marker(line, indent, '_', 3) || only_marker(line, indent, '-', 1) ||
+		                      only_marker(line, indent, '=', 1);
+		in_para =
+		    !not_text && !blank_out[idx] && !is_blank(line) && (open_divs.empty() || open_divs.back().first != line_no);
 	}
 	std::sort(found.divs.begin(), found.divs.end(),
 	          [](const DivRange &a, const DivRange &b) { return a.open_line < b.open_line; });
