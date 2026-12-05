@@ -1668,7 +1668,10 @@ static bool ParsePandocAttributes(const std::string &s, std::map<std::string, st
 
 // `text {attrs}` -> `text` and the attributes. The brace must close the text and
 // follow whitespace or open it. Tried from the rightmost `{` leftwards, so a `{`
-// inside a quoted value does not end the search early.
+// inside a quoted value does not end the search early -- but only the last
+// MAX_ATTRIBUTE_OPENERS of them: each try parses to the end of the line, and an
+// unbounded search over a line of many ` {` is quadratic on untrusted input.
+static constexpr int MAX_ATTRIBUTE_OPENERS = 8;
 static bool SplitTrailingAttributes(const std::string &text, std::string &before,
                                     std::map<std::string, std::string> &attrs) {
 	size_t end = text.size();
@@ -1679,7 +1682,7 @@ static bool SplitTrailingAttributes(const std::string &text, std::string &before
 		return false;
 	}
 	size_t pos = end - 1;
-	while (pos > 0) {
+	for (int tries = 0; pos > 0 && tries < MAX_ATTRIBUTE_OPENERS; tries++) {
 		pos = text.rfind('{', pos - 1);
 		if (pos == std::string::npos) {
 			return false;
@@ -1700,6 +1703,9 @@ static bool SplitTrailingAttributes(const std::string &text, std::string &before
 	return false;
 }
 
+// Deeper div openers stay text. Bounds the divs ParseBlocks checks per block.
+static constexpr size_t MAX_DIV_NESTING = 32;
+
 struct DivRange {
 	int open_line;
 	int close_line;
@@ -1708,7 +1714,7 @@ struct DivRange {
 
 struct LineAttributes {
 	std::map<int, std::map<std::string, std::string>> blocks; // heading or code-fence line -> attributes
-	std::vector<DivRange> divs;                                 // ordered by open_line
+	std::vector<DivRange> divs;                               // ordered by open_line
 };
 
 // Takes the attribute syntax that cmark would read as text out of the source,
@@ -1836,7 +1842,8 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 				const bool after_break = idx == 0 || is_blank(lines[idx - 1]) || blank_out[idx - 1] ||
 				                         (!open_divs.empty() && open_divs.back().first == line_no - 1);
 				std::map<std::string, std::string> attrs;
-				if (after_break && ParsePandocAttributes(rest.substr(1, rest.size() - 2), attrs)) {
+				if (after_break && open_divs.size() < MAX_DIV_NESTING &&
+				    ParsePandocAttributes(rest.substr(1, rest.size() - 2), attrs)) {
 					open_divs.emplace_back(line_no, attrs);
 				}
 			}
@@ -1948,6 +1955,10 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 	// #120: Pandoc attribute syntax comes out of the source before cmark sees it.
 	LineAttributes line_attrs;
 	std::string body = ExtractLineAttributes(StripFrontmatter(markdown_str), line_attrs);
+	// Top-level blocks come in line order, so one sweep over the divs (sorted by
+	// open line) keeps the ones open at each block; nesting bounds how many.
+	size_t next_div = 0;
+	std::vector<const DivRange *> open_divs;
 
 	// Parse with cmark-gfm (with extensions for tables)
 	EnsureCmarkExtensionsRegistered();
@@ -2234,9 +2245,15 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 		if (emitted_directly) {
 			target = first_emitted < blocks.size() ? &blocks[first_emitted] : nullptr;
 		}
-		for (const auto &div : line_attrs.divs) {
-			if (target && div.open_line < start_line && start_line < div.close_line) {
-				for (const auto &kv : div.attrs) {
+		while (next_div < line_attrs.divs.size() && line_attrs.divs[next_div].open_line < start_line) {
+			open_divs.push_back(&line_attrs.divs[next_div++]);
+		}
+		open_divs.erase(std::remove_if(open_divs.begin(), open_divs.end(),
+		                               [start_line](const DivRange *d) { return d->close_line <= start_line; }),
+		                open_divs.end());
+		for (const DivRange *div : open_divs) {
+			if (target) {
+				for (const auto &kv : div->attrs) {
 					target->attributes[kv.first] = kv.second;
 				}
 			}
