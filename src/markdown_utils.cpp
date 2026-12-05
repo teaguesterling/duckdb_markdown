@@ -1849,15 +1849,51 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 		rest = first == std::string::npos ? "" : rest.substr(first, last - first + 1);
 		return true;
 	};
+	// A line made only of `c` (at least `min` of them) and spaces.
+	auto only_marker = [](const std::string &l, size_t from, char c, size_t min) {
+		size_t n = 0;
+		for (size_t i = from; i < l.size(); i++) {
+			if (l[i] == c) {
+				n++;
+			} else if (l[i] != ' ' && l[i] != '\t' && l[i] != '\r') {
+				return false;
+			}
+		}
+		return n >= min;
+	};
+	// A list item or block quote line, or a table's delimiter row: it opens a
+	// container, and a paragraph inside one is not top-level text.
+	auto opens_container = [](const std::string &l, size_t indent) {
+		if (indent >= 4 || indent >= l.size()) {
+			return false;
+		}
+		auto marker_end = [&](size_t i) {
+			return i == l.size() || l[i] == ' ' || l[i] == '\t' || l[i] == '\r';
+		};
+		const char c = l[indent];
+		if (c == '>' || ((c == '-' || c == '*' || c == '+') && marker_end(indent + 1))) {
+			return true;
+		}
+		size_t d = indent;
+		while (d < l.size() && d - indent < 9 && l[d] >= '0' && l[d] <= '9') {
+			d++;
+		}
+		if (d > indent && d < l.size() && (l[d] == '.' || l[d] == ')') && marker_end(d + 1)) {
+			return true;
+		}
+		return l.find('|') != std::string::npos && l.find('-') != std::string::npos &&
+		       l.find_first_not_of("|:- \t\r") == std::string::npos;
+	};
 
 	std::vector<bool> blank_out(lines.size(), false);
 	std::vector<std::pair<int, std::map<std::string, std::string>>> open_divs;
 	char fence_char = 0;
 	size_t fence_len = 0;
 	bool in_html = false;
-	std::string html_end;    // types 1-5: the end marker ("" = ends at a blank line)
-	size_t skipped_divs = 0; // openers over MAX_DIV_NESTING, still to be closed
-	bool in_para = false;    // the line before was paragraph text, as far as this pass knows
+	std::string html_end;      // types 1-5: the end marker ("" = ends at a blank line)
+	size_t skipped_divs = 0;   // openers over MAX_DIV_NESTING, still to be closed
+	bool in_para = false;      // the line before was top-level paragraph text, as far as this pass knows
+	bool in_container = false; // a list, block quote or table may still be open
 	for (size_t idx = 0; idx < lines.size(); idx++) {
 		std::string &line = lines[idx];
 		const int line_no = static_cast<int>(idx) + 1;
@@ -1962,8 +1998,22 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 				}
 			}
 		}
-		// A div fence line is removed before cmark sees it, so it is not text.
-		in_para = !blank_out[idx] && !is_blank(line) && (open_divs.empty() || open_divs.back().first != line_no);
+		// cmark opens a type 7 block after any line that is not top-level paragraph
+		// text (blocks.c: `cont_type != CMARK_NODE_PARAGRAPH`). So in_para is set
+		// only when the line is sure to be one; when unsure, the next `<` line is
+		// taken as HTML, which at worst leaves attribute syntax as text. A div
+		// fence line is removed before cmark sees it, so it is not text either.
+		const bool after_blank = idx == 0 || is_blank(lines[idx - 1]) || blank_out[idx - 1];
+		if (opens_container(line, indent)) {
+			in_container = true;
+		} else if (indent == 0 && after_blank && !is_blank(line)) {
+			in_container = false;
+		}
+		const bool not_text = in_container || (indent >= 4 && !prev_para) || only_marker(line, indent, '*', 3) ||
+		                      only_marker(line, indent, '_', 3) || only_marker(line, indent, '-', 1) ||
+		                      only_marker(line, indent, '=', 1);
+		in_para =
+		    !not_text && !blank_out[idx] && !is_blank(line) && (open_divs.empty() || open_divs.back().first != line_no);
 	}
 	std::sort(found.divs.begin(), found.divs.end(),
 	          [](const DivRange &a, const DivRange &b) { return a.open_line < b.open_line; });
