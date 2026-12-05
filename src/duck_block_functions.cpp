@@ -8,6 +8,7 @@
 #include "yyjson.hpp"
 #include "duck_block_vocabulary.hpp"
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
+#include <set>
 #include <sstream>
 
 namespace duckdb {
@@ -558,6 +559,97 @@ void MarkdownDuckBlockFunctions::ParsePandocTable(const string &content, vector<
 // RenderInlineElementToMarkdown (helper for inline elements)
 //===--------------------------------------------------------------------===//
 
+//===--------------------------------------------------------------------===//
+// Pandoc attribute syntax (#120)
+//===--------------------------------------------------------------------===//
+//
+// An attribute the markdown cannot show was dropped, so a log exported to
+// markdown kept only its messages: severity, file, line and error code were
+// gone while the HTML writer kept them. Those attributes now go out in Pandoc's
+// syntax, which parse_markdown_to_duck_blocks reads back:
+//
+//   heading     ## Title {#id .class key="value"}
+//   code        ```lang {key="value"}
+//   paragraph   ::: {key="value"}        a fenced div, with no blank lines
+//               text
+//               :::
+//   span        [text]{key="value"}
+//
+// Only what the block's own syntax does not already say is written (`carried`
+// names the rest), so a block with nothing else is byte-identical to before.
+// Values are always quoted, with `"` and `\` escaped. Not written: a key that
+// is not a Pandoc name (letters, digits, `-_:.`), and a value with a newline,
+// which a one-line attribute list cannot hold.
+
+static bool IsPandocName(const string &s) {
+	if (s.empty()) {
+		return false;
+	}
+	for (char c : s) {
+		if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == ':' || c == '.')) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static string QuotePandocValue(const string &value) {
+	string out = "\"";
+	for (char c : value) {
+		if (c == '"' || c == '\\') {
+			out += '\\';
+		}
+		out += c;
+	}
+	return out + "\"";
+}
+
+// "{#id .a .b key="value"}" for the attributes not in `carried`; "" if none.
+static string RenderPandocAttributes(const Value &attributes, const std::set<string> &carried) {
+	if (attributes.IsNull() || attributes.type().id() != LogicalTypeId::MAP) {
+		return "";
+	}
+	string id_part, class_part, pairs;
+	for (const auto &entry : MapValue::GetChildren(attributes)) {
+		auto &kv = StructValue::GetChildren(entry);
+		if (kv.size() != 2 || kv[0].IsNull() || kv[1].IsNull()) {
+			continue;
+		}
+		const string key = kv[0].ToString();
+		const string value = kv[1].ToString();
+		if (carried.count(key) || !IsPandocName(key) || value.find('\n') != string::npos) {
+			continue;
+		}
+		if (key == "id" && IsPandocName(value)) {
+			id_part = "#" + value;
+			continue;
+		}
+		if (key == "class") {
+			string classes;
+			bool all_names = true;
+			std::istringstream words(value);
+			string word;
+			while (words >> word) {
+				all_names = all_names && IsPandocName(word);
+				classes += " ." + word;
+			}
+			if (all_names && !classes.empty()) {
+				class_part = classes;
+				continue;
+			}
+		}
+		pairs += " " + key + "=" + QuotePandocValue(value);
+	}
+	string all = id_part + class_part + pairs;
+	if (all.empty()) {
+		return "";
+	}
+	if (all[0] == ' ') {
+		all = all.substr(1);
+	}
+	return "{" + all + "}";
+}
+
 // Escape the characters that would otherwise be re-parsed as markup.
 //
 // cmark DECODES backslash escapes into plain text -- `\\#` becomes a text node
@@ -669,7 +761,12 @@ string MarkdownDuckBlockFunctions::RenderInlineElementToMarkdown(const string &e
 		// Footnote [^note]
 		return "[^" + content + "]";
 	} else if (element_type == Vocab::INLINE_SPAN) {
-		// Generic span - just output content
+		// A span says nothing in markdown but its attributes, so it is written
+		// only when it has some: [text]{key="value"} (#120).
+		const string attrs = RenderPandocAttributes(attributes, {});
+		if (!attrs.empty()) {
+			return "[" + content + "]" + attrs;
+		}
 		return content;
 	} else if (element_type == Vocab::INLINE_GENERIC) {
 		// The inline backstop for a construct outside this vocabulary. Unlike its
@@ -850,7 +947,15 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 			heading_level = 1;
 		if (heading_level > 6)
 			heading_level = 6;
-		result = string(heading_level, '#') + " " + content + "\n\n";
+		// The id is written only when it is not the one the reader derives from
+		// the text; otherwise every heading of every parsed document grows one.
+		std::set<string> carried {Vocab::ATTR_HEADING_LEVEL};
+		const string id = GetAttribute(attributes, "id");
+		if (!id.empty() && id == markdown_utils::HeadingTextSlug(content)) {
+			carried.insert("id");
+		}
+		const string attrs = RenderPandocAttributes(attributes, carried);
+		result = string(heading_level, '#') + " " + content + (attrs.empty() ? "" : " " + attrs) + "\n\n";
 	} else if (element_type == Vocab::TYPE_PLAIN) {
 		// Pandoc's Plain: a text run with NO paragraph semantics, so no blank line
 		// after it. That single newline is the entire difference between a tight
@@ -869,12 +974,16 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 		// `continue` before reaching it, and the caption branch is one of them.
 		result = content + "\n\n";
 	} else if (element_type == Vocab::TYPE_PARAGRAPH) {
-		// Plain paragraph
-		result = content + "\n\n";
+		// Plain paragraph; one with attributes goes in a fenced div (#120). The
+		// fences take no blank lines, so the div reads back as one paragraph.
+		const string attrs = RenderPandocAttributes(attributes, {});
+		result = attrs.empty() ? content + "\n\n" : "::: " + attrs + "\n" + content + "\n:::\n\n";
 	} else if (element_type == Vocab::TYPE_CODE) {
 		// Fenced code block
+		// The language word stays first, as GitHub reads it; attributes follow.
 		string language = GetAttribute(attributes, "language");
-		result = "```" + language + "\n" + content + "\n```\n\n";
+		const string attrs = RenderPandocAttributes(attributes, {"language", "info_string"});
+		result = "```" + language + (attrs.empty() ? "" : " " + attrs) + "\n" + content + "\n```\n\n";
 	} else if (element_type == Vocab::TYPE_BLOCKQUOTE) {
 		// Block quote - add > prefix to each line.
 		// Producers emit the quote's blocks as a Pandoc array rather than as text

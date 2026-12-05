@@ -1085,6 +1085,27 @@ static std::string RenderNodeContent(cmark_node *node) {
 	return result;
 }
 
+// The id ParseBlocks derives for a heading, from the heading's markdown text: the
+// writer compares an id against it to decide whether the id must be written
+// (#120). Parsed, not slugged directly, so markup is rendered first as the
+// reader renders it.
+std::string HeadingTextSlug(const std::string &heading_markdown) {
+	const std::string src = "# " + heading_markdown + "\n";
+	cmark_node *doc = cmark_parse_document(src.c_str(), src.size(), CMARK_OPT_DEFAULT);
+	const std::unordered_map<std::string, int32_t> no_counts;
+	std::string slug;
+	cmark_node *heading = doc ? cmark_node_first_child(doc) : nullptr;
+	if (heading && cmark_node_get_type(heading) == CMARK_NODE_HEADING) {
+		slug = GenerateSectionId(RenderNodeContent(heading), no_counts);
+	} else {
+		slug = GenerateSectionId(heading_markdown, no_counts);
+	}
+	if (doc) {
+		cmark_node_free(doc);
+	}
+	return slug;
+}
+
 // Maximum inline-nesting depth walked by GetInlineText. Far above any
 // legitimate document; guards against unbounded recursion (stack overflow) on
 // adversarially deep nesting.
