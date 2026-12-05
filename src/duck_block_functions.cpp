@@ -981,9 +981,12 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 	} else if (element_type == Vocab::TYPE_CODE) {
 		// Fenced code block
 		// The language word stays first, as GitHub reads it; attributes follow.
+		// A backtick fence's info string cannot hold a backtick (CommonMark), so
+		// attributes with one take a tilde fence, which can.
 		string language = GetAttribute(attributes, "language");
 		const string attrs = RenderPandocAttributes(attributes, {"language", "info_string"});
-		result = "```" + language + (attrs.empty() ? "" : " " + attrs) + "\n" + content + "\n```\n\n";
+		const string fence = attrs.find('`') == string::npos ? "```" : "~~~";
+		result = fence + language + (attrs.empty() ? "" : " " + attrs) + "\n" + content + "\n" + fence + "\n\n";
 	} else if (element_type == Vocab::TYPE_BLOCKQUOTE) {
 		// Block quote - add > prefix to each line.
 		// Producers emit the quote's blocks as a Pandoc array rather than as text
