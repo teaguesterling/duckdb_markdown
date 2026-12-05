@@ -1751,6 +1751,32 @@ static std::string HtmlBlockEndMarker(const std::string &line, size_t at, size_t
 	return "";
 }
 
+// Does `line` open a CommonMark type 6 HTML block (a block-level tag name, as
+// in CommonMark 0.29) at `at`? Only type 6, not type 7, can interrupt a
+// paragraph (#124).
+static bool OpensHtmlBlockType6(const std::string &line, size_t at) {
+	static const std::set<std::string> TAGS {
+	    "address", "article",  "aside",    "base",     "basefont", "blockquote", "body",     "caption",
+	    "center",  "col",      "colgroup", "dd",       "details",  "dialog",     "dir",      "div",
+	    "dl",      "dt",       "fieldset", "figcaption", "figure", "footer",     "form",     "frame",
+	    "frameset", "h1",      "h2",       "h3",       "h4",       "h5",         "h6",       "head",
+	    "header",  "hr",       "html",     "iframe",   "legend",   "li",         "link",     "main",
+	    "menu",    "menuitem", "nav",      "noframes", "ol",       "optgroup",   "option",   "p",
+	    "param",   "section",  "source",   "summary",  "table",    "tbody",      "td",       "tfoot",
+	    "th",      "thead",    "title",    "tr",       "track",    "ul"};
+	size_t i = at + 1;
+	if (i < line.size() && line[i] == '/') {
+		i++;
+	}
+	std::string name;
+	while (i < line.size() && std::isalnum(static_cast<unsigned char>(line[i]))) {
+		name += static_cast<char>(std::tolower(static_cast<unsigned char>(line[i++])));
+	}
+	const bool ends = i == line.size() || line[i] == ' ' || line[i] == '\t' || line[i] == '>' || line[i] == '\r' ||
+	                  line.compare(i, 2, "/>") == 0;
+	return ends && TAGS.count(name) > 0;
+}
+
 // Does `line`, from `from`, hold the end marker of an HTML block of types 1-5?
 static bool HtmlBlockEnds(const std::string &line, size_t from, const std::string &marker) {
 	if (from >= line.size()) {
@@ -1828,10 +1854,13 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 	size_t fence_len = 0;
 	bool in_html = false;
 	std::string html_end; // types 1-5: the end marker ("" = ends at a blank line)
+	bool in_para = false; // the line before was paragraph text, as far as this pass knows
 	for (size_t idx = 0; idx < lines.size(); idx++) {
 		std::string &line = lines[idx];
 		const int line_no = static_cast<int>(idx) + 1;
 		const bool cr = !line.empty() && line.back() == '\r';
+		const bool prev_para = in_para;
+		in_para = false;
 		size_t indent = 0;
 		while (indent < line.size() && indent < 4 && line[indent] == ' ') {
 			indent++;
@@ -1876,11 +1905,17 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 			in_html = html_end.empty() ? !is_blank(line) : !HtmlBlockEnds(line, 0, html_end);
 			continue;
 		}
+		// The end marker is looked for from the line's start, as cmark does, so
+		// `<!-->` opens and closes a comment. A type 7 line cannot interrupt a
+		// paragraph, so after paragraph text it is text (#124).
 		if (indent < 4 && indent < line.size() && line[indent] == '<') {
 			size_t opener = 0;
-			html_end = HtmlBlockEndMarker(line, indent, opener);
-			in_html = html_end.empty() || !HtmlBlockEnds(line, indent + opener, html_end);
-			continue;
+			const std::string end = HtmlBlockEndMarker(line, indent, opener);
+			if (!end.empty() || !prev_para || OpensHtmlBlockType6(line, indent)) {
+				html_end = end;
+				in_html = html_end.empty() || !HtmlBlockEnds(line, indent, html_end);
+				continue;
+			}
 		}
 		// ATX heading with trailing attributes.
 		if (indent == 0 && !line.empty() && line[0] == '#') {
@@ -1919,6 +1954,8 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 				}
 			}
 		}
+		// A div fence line is removed before cmark sees it, so it is not text.
+		in_para = !blank_out[idx] && !is_blank(line) && (open_divs.empty() || open_divs.back().first != line_no);
 	}
 	std::sort(found.divs.begin(), found.divs.end(),
 	          [](const DivRange &a, const DivRange &b) { return a.open_line < b.open_line; });
