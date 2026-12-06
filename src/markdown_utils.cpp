@@ -1720,6 +1720,11 @@ size_t TrailingAttributesStart(const std::string &text) {
 // Deeper div openers stay text. Bounds the divs ParseBlocks checks per block.
 static constexpr size_t MAX_DIV_NESTING = 32;
 
+// Every block in a div gets a copy of the div's attributes, so the copies grow
+// as value size times block count: 310 KB of input asked for 1 GB. ParseBlocks
+// refuses a document whose copies pass this total.
+static constexpr size_t MAX_DIV_ATTRIBUTE_COPY = 16 * 1024 * 1024;
+
 // CommonMark HTML block types 1-5: the end marker for a line opening one at
 // `at`, with `opener` set to the opener's length; "" for any other line. Type 1
 // returns "</" and ends at any of its four closing tags.
@@ -2128,6 +2133,7 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 	// open line) keeps the ones open at each block; nesting bounds how many.
 	size_t next_div = 0;
 	std::vector<const DivRange *> open_divs;
+	size_t div_copy_bytes = 0;
 
 	// Parse with cmark-gfm (with extensions for tables)
 	EnsureCmarkExtensionsRegistered();
@@ -2423,6 +2429,12 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 		for (const DivRange *div : open_divs) {
 			if (target) {
 				for (const auto &kv : div->attrs) {
+					div_copy_bytes += kv.first.size() + kv.second.size();
+					if (div_copy_bytes > MAX_DIV_ATTRIBUTE_COPY) {
+						cmark_node_free(doc);
+						throw InvalidInputException("Markdown div attributes copied onto blocks exceed %llu bytes",
+						                            static_cast<unsigned long long>(MAX_DIV_ATTRIBUTE_COPY));
+					}
 					target->attributes[kv.first] = kv.second;
 				}
 			}
