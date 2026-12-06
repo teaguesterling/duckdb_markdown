@@ -957,10 +957,18 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 		}
 		const string attrs = RenderPandocAttributes(attributes, carried);
 		// Text that ends like an attribute list is escaped, so it stays text (#123).
+		// Every `{` the reader can try is escaped, not only the one it takes
+		// first: the next one to the left can parse too, with the escaped brace
+		// in a quoted value. An escaped `{` is not a try, so none is left.
 		string text = content;
-		const size_t brace = markdown_utils::TrailingAttributesStart(text);
-		if (brace != string::npos) {
-			text.insert(brace, "\\");
+		if (markdown_utils::TrailingAttributesStart(content) != string::npos) {
+			text.clear();
+			for (size_t i = 0; i < content.size(); i++) {
+				if (content[i] == '{' && (i == 0 || content[i - 1] == ' ' || content[i - 1] == '\t')) {
+					text += '\\';
+				}
+				text += content[i];
+			}
 		}
 		result = string(heading_level, '#') + " " + text + (attrs.empty() ? "" : " " + attrs) + "\n\n";
 	} else if (element_type == Vocab::TYPE_PLAIN) {
