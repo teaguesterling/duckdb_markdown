@@ -1,0 +1,38 @@
+# name: test/sql/attr_heading_escape_nested.test
+# description: heading text that ends like an attribute list stays text, at every brace the reader tries
+# group: [sql]
+
+# The #123 escape put a backslash before the one brace the reader takes
+# first. The reader then tries the next opener to the left, and a quoted
+# value can hold the escaped brace. So no `{` that the reader can try may stay
+# unescaped once the text reads as attributes.
+
+require markdown
+
+statement ok
+CREATE MACRO blk(kd, et, c, lvl, a) AS {kind: kd, element_type: et, content: c, level: lvl, encoding: 'text',
+    attributes: a::MAP(VARCHAR, VARCHAR), element_order: 0};
+
+statement ok
+CREATE MACRO rt(b) AS TABLE
+    SELECT e.* FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md(b))) AS e) WHERE e.kind = 'block';
+
+# A brace inside a quoted value: the outer list must not become attributes.
+query III
+SELECT count(*), any_value(content), any_value(attributes['a'])
+FROM rt([blk('block', 'heading', 'T {a=" {b=1}"}', 1, MAP{'heading_level': '1'})]);
+----
+1	T {a=" {b=1}"}	NULL
+
+# Heading text must not set the id.
+query II
+SELECT any_value(content), any_value(attributes['id']) IS DISTINCT FROM 'admin'
+FROM rt([blk('block', 'heading', 'Title {#admin x=" {b=1}"}', 1, MAP{'heading_level': '1'})]);
+----
+Title {#admin x=" {b=1}"}	true
+
+# Text with braces that do not read as attributes is written as it is.
+query I
+SELECT duck_blocks_to_md([blk('block', 'heading', 'Set {a, b}', 1, MAP{'heading_level': '1'})]) = E'# Set {a, b}\n\n';
+----
+true

@@ -554,6 +554,7 @@ jobs:
           ext=$(find ci-ext -name 'markdown.duckdb_extension' | head -1)
           test -n "$ext" || { echo "no extension in the artifact"; exit 1; }
           MARKDOWN_EXTENSION="$ext" python3 scripts/check_conformance.py
+          MARKDOWN_EXTENSION="$ext" python3 scripts/check_line_ending_twin.py
 
   code-quality-check:
     name: Code Quality Check

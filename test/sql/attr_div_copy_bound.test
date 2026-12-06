@@ -1,0 +1,26 @@
+# name: test/sql/attr_div_copy_bound.test
+# description: the attributes a div copies onto its blocks are bounded in total
+# group: [sql]
+
+# Each block inside a fenced div gets the div's attributes (#120). Without a
+# bound, a long value over many blocks makes output of (value size) x (block
+# count) bytes: 310 KB of input gave 1 GB. The copy must stay bounded, and a
+# normal div must still give its attributes to every block.
+
+require markdown
+
+# A normal div: every paragraph gets the attribute.
+query II
+SELECT count(*), count(*) FILTER (WHERE e.attributes['k'] = 'v')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(
+    '::: {k="v"}' || chr(10) || repeat('p' || chr(10) || chr(10), 1000) || ':::' || chr(10))) AS e)
+WHERE e.kind = 'block';
+----
+1000	1000
+
+# A 10,000-byte value over 2,000 paragraphs would copy 20 MB: refused.
+statement error
+SELECT count(*) FROM (SELECT unnest(parse_markdown_to_duck_blocks(
+    '::: {k="' || repeat('v', 10000) || '"}' || chr(10) || repeat('p' || chr(10) || chr(10), 2000) || ':::' || chr(10))) AS e);
+----
+div attributes

@@ -1,0 +1,84 @@
+# name: test/sql/attr_bare_cr_line_end.test
+# description: a bare CR ends a line for the attribute pre-pass and the writer, as it does for cmark
+# group: [sql]
+
+# CommonMark ends a line at LF, CR or CRLF. The #120 pre-pass records
+# attributes by line number, and cmark's start lines count a bare CR. If the
+# pre-pass counts LF only, an attribute lands on a different block. The writer
+# must not emit a bare CR that another CommonMark reader takes as a new line.
+
+require markdown
+
+statement ok
+CREATE MACRO blk(kd, et, c, lvl, a) AS {kind: kd, element_type: et, content: c, level: lvl, encoding: 'text',
+    attributes: a::MAP(VARCHAR, VARCHAR), element_order: 0};
+
+statement ok
+CREATE MACRO rd(md) AS TABLE
+    SELECT e.* FROM (SELECT unnest(parse_markdown_to_duck_blocks(md)) AS e) WHERE e.kind = 'block';
+
+# -----------------------------------------------------------------------------
+# Reader: the pre-pass numbers lines as cmark does.
+# -----------------------------------------------------------------------------
+
+# The attribute stays on heading A; heading C gets none.
+query II
+SELECT content, attributes['k'] FROM rd(E'# B\r# C\n# A {k=injected}\n') ORDER BY element_order;
+----
+B	NULL
+C	NULL
+A	injected
+
+# Paragraph text after a bare CR stays in the paragraph, and the heading gets no attribute.
+query III
+SELECT element_type, content, attributes['y'] FROM rd(E'# A\rpara text {y=1}\n') ORDER BY element_order;
+----
+heading	A	NULL
+paragraph	para text {y=1}	NULL
+
+# A div opener that a bare CR breaks is not a div: the text cmark shows stays text.
+query II
+SELECT count(*) FILTER (WHERE e.content = 'Shown by cmark'), count(*) FILTER (WHERE e.attributes['note'] IS NOT NULL)
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'::: {note="\rShown by cmark\r"}\nPara\n:::\n')) AS e);
+----
+1	0
+
+# CRLF control: unchanged.
+query III
+SELECT element_type, content, attributes['id'] FROM rd(E'# H {#x}\r\np\r\n') ORDER BY element_order;
+----
+heading	H	x
+paragraph	p	NULL
+
+# -----------------------------------------------------------------------------
+# Writer: a bare CR is a line end, like LF.
+# -----------------------------------------------------------------------------
+
+# A heading value with a CR is not written, so no other reader sees a new block.
+query II
+SELECT strpos(md, chr(13)), length(md_to_html(md)) - length(replace(md_to_html(md), '<h1', ''))
+FROM (SELECT duck_blocks_to_md([blk('block', 'heading', 'T', 1, MAP{'heading_level': '1', 'k': E'a\r# Evil'})]) AS md);
+----
+0	3
+
+# The same for a paragraph value.
+query II
+SELECT strpos(md, chr(13)), strpos(md_to_html(md), '<h1')
+FROM (SELECT duck_blocks_to_md([blk('block', 'paragraph', 'body', 1, MAP{'k': E'a\r# Evil'})]) AS md);
+----
+0	0
+
+# A `:::` line after a bare CR in div paragraph content is escaped, as after LF (#123).
+query I
+SELECT strpos(duck_blocks_to_md([blk('block', 'paragraph', E'a\r:::\rb', 1, MAP{'k': 'v'})]), E'\r:::');
+----
+0
+
+# Read back, it is one paragraph with its attribute, and the `:::` stays text.
+query III
+SELECT count(*) FILTER (WHERE e.kind = 'block'), count(*) FILTER (WHERE e.kind = 'block' AND e.attributes['k'] = 'v'),
+       count(*) FILTER (WHERE e.kind = 'inline' AND e.content = ':::')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md(
+    [blk('block', 'paragraph', E'a\r:::\rb', 1, MAP{'k': 'v'})]))) AS e);
+----
+1	1	1
