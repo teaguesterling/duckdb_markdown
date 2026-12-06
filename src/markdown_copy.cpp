@@ -238,7 +238,8 @@ unique_ptr<FunctionData> MarkdownCopyFunction::Bind(ClientContext &context, Copy
 // Initialize Global
 //===--------------------------------------------------------------------===//
 
-unique_ptr<GlobalFunctionData> MarkdownCopyFunction::InitializeGlobal(ClientContext &context, FunctionData &bind_data,
+template <class BindRef>
+unique_ptr<GlobalFunctionData> MarkdownCopyFunction::InitializeGlobal(ClientContext &context, BindRef &bind_data,
                                                                       const string &file_path) {
 	auto result = make_uniq<WriteMarkdownGlobalState>();
 	auto &fs = FileSystem::GetFileSystem(context);
@@ -254,8 +255,8 @@ unique_ptr<GlobalFunctionData> MarkdownCopyFunction::InitializeGlobal(ClientCont
 // Initialize Local
 //===--------------------------------------------------------------------===//
 
-unique_ptr<LocalFunctionData> MarkdownCopyFunction::InitializeLocal(ExecutionContext &context,
-                                                                    FunctionData &bind_data) {
+template <class BindRef>
+unique_ptr<LocalFunctionData> MarkdownCopyFunction::InitializeLocal(ExecutionContext &context, BindRef &bind_data) {
 	return make_uniq<WriteMarkdownLocalState>();
 }
 
@@ -263,9 +264,11 @@ unique_ptr<LocalFunctionData> MarkdownCopyFunction::InitializeLocal(ExecutionCon
 // Sink
 //===--------------------------------------------------------------------===//
 
-void MarkdownCopyFunction::Sink(ExecutionContext &context, FunctionData &bind_data_p, GlobalFunctionData &gstate_p,
+template <class BindRef>
+void MarkdownCopyFunction::Sink(ExecutionContext &context, BindRef &bind_data_p, GlobalFunctionData &gstate_p,
                                 LocalFunctionData &lstate_p, DataChunk &input) {
-	auto &bind_data = bind_data_p.Cast<WriteMarkdownBindData>();
+	const FunctionData &bind_base = bind_data_p; // non-dependent: keeps Cast<> and later GetValue<> plain
+	auto &bind_data = bind_base.Cast<WriteMarkdownBindData>();
 	auto &gstate = gstate_p.Cast<WriteMarkdownGlobalState>();
 	auto &lstate = lstate_p.Cast<WriteMarkdownLocalState>();
 
@@ -383,9 +386,11 @@ void MarkdownCopyFunction::Sink(ExecutionContext &context, FunctionData &bind_da
 // Combine
 //===--------------------------------------------------------------------===//
 
-void MarkdownCopyFunction::Combine(ExecutionContext &context, FunctionData &bind_data_p, GlobalFunctionData &gstate_p,
+template <class BindRef>
+void MarkdownCopyFunction::Combine(ExecutionContext &context, BindRef &bind_data_p, GlobalFunctionData &gstate_p,
                                    LocalFunctionData &lstate_p) {
-	auto &bind_data = bind_data_p.Cast<WriteMarkdownBindData>();
+	const FunctionData &bind_base = bind_data_p; // non-dependent: keeps Cast<> and later GetValue<> plain
+	auto &bind_data = bind_base.Cast<WriteMarkdownBindData>();
 	auto &gstate = gstate_p.Cast<WriteMarkdownGlobalState>();
 	auto &lstate = lstate_p.Cast<WriteMarkdownLocalState>();
 
@@ -430,8 +435,10 @@ void MarkdownCopyFunction::Combine(ExecutionContext &context, FunctionData &bind
 // Finalize
 //===--------------------------------------------------------------------===//
 
-void MarkdownCopyFunction::Finalize(ClientContext &context, FunctionData &bind_data_p, GlobalFunctionData &gstate_p) {
-	auto &bind_data = bind_data_p.Cast<WriteMarkdownBindData>();
+template <class BindRef>
+void MarkdownCopyFunction::Finalize(ClientContext &context, BindRef &bind_data_p, GlobalFunctionData &gstate_p) {
+	const FunctionData &bind_base = bind_data_p; // non-dependent: keeps Cast<> and later GetValue<> plain
+	auto &bind_data = bind_base.Cast<WriteMarkdownBindData>();
 	auto &gstate = gstate_p.Cast<WriteMarkdownGlobalState>();
 
 	// If no data was written but we need a header (empty table case)

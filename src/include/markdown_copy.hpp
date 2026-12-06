@@ -101,23 +101,33 @@ public:
 	static unique_ptr<FunctionData> Bind(ClientContext &context, CopyFunctionBindInput &input,
 	                                     const vector<CompatName> &names, const vector<LogicalType> &sql_types);
 
+	// The COPY TO callbacks below are templates over the bind-data reference type BindRef:
+	// DuckDB v2.0.x declares them with `FunctionData &`, DuckDB main with `const FunctionData &`
+	// (#129), and a function pointer type must match exactly. Assigning the template to
+	// `copy_to_*` deduces whichever the header wants. Defined in markdown_copy.cpp.
+
 	//! Initialize global state - open file for writing
-	static unique_ptr<GlobalFunctionData> InitializeGlobal(ClientContext &context, FunctionData &bind_data,
+	template <class BindRef>
+	static unique_ptr<GlobalFunctionData> InitializeGlobal(ClientContext &context, BindRef &bind_data,
 	                                                       const string &file_path);
 
 	//! Initialize local state - create buffer
-	static unique_ptr<LocalFunctionData> InitializeLocal(ExecutionContext &context, FunctionData &bind_data);
+	template <class BindRef>
+	static unique_ptr<LocalFunctionData> InitializeLocal(ExecutionContext &context, BindRef &bind_data);
 
 	//! Sink function - write data chunks
-	static void Sink(ExecutionContext &context, FunctionData &bind_data, GlobalFunctionData &gstate,
+	template <class BindRef>
+	static void Sink(ExecutionContext &context, BindRef &bind_data, GlobalFunctionData &gstate,
 	                 LocalFunctionData &lstate, DataChunk &input);
 
 	//! Combine function - flush local buffers to global
-	static void Combine(ExecutionContext &context, FunctionData &bind_data, GlobalFunctionData &gstate,
+	template <class BindRef>
+	static void Combine(ExecutionContext &context, BindRef &bind_data, GlobalFunctionData &gstate,
 	                    LocalFunctionData &lstate);
 
 	//! Finalize function - close file
-	static void Finalize(ClientContext &context, FunctionData &bind_data, GlobalFunctionData &gstate);
+	template <class BindRef>
+	static void Finalize(ClientContext &context, BindRef &bind_data, GlobalFunctionData &gstate);
 
 	//! Copy options registration
 	static void CopyOptions(ClientContext &context, CopyOptionsInput &input);
