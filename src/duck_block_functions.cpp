@@ -2437,7 +2437,12 @@ static void RegisterParseMarkdownToDuckBlocks(ExtensionLoader &loader) {
 				                  result.SetValue(i, Value());
 				                  continue;
 			                  }
-			                  auto blocks = markdown_utils::ParseBlocks(v.ToString(), /*structured_inlines=*/true);
+			                  std::vector<markdown_utils::MarkdownBlock> blocks;
+			                  try {
+				                  blocks = markdown_utils::ParseBlocks(v.ToString(), /*structured_inlines=*/true);
+			                  } catch (const markdown_utils::DivAttributeCapExceeded &e) {
+				                  throw InvalidInputException(e.Message());
+			                  }
 			                  vector<Value> vals;
 			                  vals.reserve(blocks.size());
 			                  for (const auto &b : blocks) {

@@ -2441,8 +2441,7 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 					div_copy_bytes += kv.first.size() + kv.second.size();
 					if (div_copy_bytes > MAX_DIV_ATTRIBUTE_COPY) {
 						cmark_node_free(doc);
-						throw InvalidInputException("Markdown div attributes copied onto blocks exceed %llu bytes",
-						                            static_cast<unsigned long long>(MAX_DIV_ATTRIBUTE_COPY));
+						throw DivAttributeCapExceeded {static_cast<unsigned long long>(MAX_DIV_ATTRIBUTE_COPY)};
 					}
 					target->attributes[kv.first] = kv.second;
 				}

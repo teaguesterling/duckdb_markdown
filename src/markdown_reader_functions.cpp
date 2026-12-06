@@ -665,6 +665,9 @@ unique_ptr<FunctionData> MarkdownReader::MarkdownReadBlocksBind(ClientContext &c
 			throw InvalidInputException("File %s is too large (%llu bytes, maximum is %llu bytes)", e.file_path,
 			                            static_cast<unsigned long long>(e.file_size),
 			                            static_cast<unsigned long long>(e.maximum_file_size));
+		} catch (const markdown_utils::DivAttributeCapExceeded &e) {
+			// A limit the parser sets, not an unreadable file: raise, naming the file.
+			throw InvalidInputException("File %s: %s", file_path, e.Message());
 		} catch (const std::exception &) {
 			// Skip files that cannot be read, so one unreadable file does not fail a
 			// glob. A path that does not exist still raises, during resolution.
