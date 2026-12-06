@@ -1,0 +1,60 @@
+# name: test/sql/attr_mixed_line_endings.test
+# description: a document with mixed CR, LF and CRLF endings gives the same block attributes as the LF document
+# group: [sql]
+
+# The #120 pre-pass removes a div's fence lines and records attributes by cmark
+# line number. A removed line keeps its own ending. A removed line that ends in
+# CR, followed by one that ends in LF, joined into one CRLF, and cmark counted
+# one line fewer: every later attribute landed on the block before its own.
+
+require markdown
+
+statement ok
+CREATE MACRO rd(md) AS TABLE
+    SELECT e.* FROM (SELECT unnest(parse_markdown_to_duck_blocks(md)) AS e) WHERE e.kind = 'block';
+
+# Control, all LF: the attribute is on heading A.
+query II
+SELECT content, attributes['k'] FROM rd(E'::: {x=1}\n:::\n# B\n# A {k=1}\n# C\n') WHERE element_type = 'heading' ORDER BY element_order;
+----
+B	NULL
+A	1
+C	NULL
+
+# Mixed: the opener ends in CR, the closer in LF.
+query II
+SELECT content, attributes['k'] FROM rd(E'::: {x=1}\r:::\n# B\n# A {k=1}\n# C\n') WHERE element_type = 'heading' ORDER BY element_order;
+----
+B	NULL
+A	1
+C	NULL
+
+# All CR: the same.
+query II
+SELECT content, attributes['k'] FROM rd(E'::: {x=1}\r:::\r# B\r# A {k=1}\r# C\r') WHERE element_type = 'heading' ORDER BY element_order;
+----
+B	NULL
+A	1
+C	NULL
+
+# All CRLF: the same.
+query II
+SELECT content, attributes['k'] FROM rd(E'::: {x=1}\r\n:::\r\n# B\r\n# A {k=1}\r\n# C\r\n') WHERE element_type = 'heading' ORDER BY element_order;
+----
+B	NULL
+A	1
+C	NULL
+
+# Nested divs, only the first newline is a CR (the MIX1 shape of the review probe).
+query II
+SELECT content, attributes['k'] FROM rd(E'::: {a=1}\r::: {b=2}\n# In {k=v}\n:::\nafter\n:::\n# T {k=w}\n') WHERE element_type = 'heading' ORDER BY element_order;
+----
+In	v
+T	w
+
+# The same document with LF only.
+query II
+SELECT content, attributes['k'] FROM rd(E'::: {a=1}\n::: {b=2}\n# In {k=v}\n:::\nafter\n:::\n# T {k=w}\n') WHERE element_type = 'heading' ORDER BY element_order;
+----
+In	v
+T	w
