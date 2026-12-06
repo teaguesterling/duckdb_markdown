@@ -618,7 +618,7 @@ static string RenderPandocAttributes(const Value &attributes, const std::set<str
 		}
 		const string key = kv[0].ToString();
 		const string value = kv[1].ToString();
-		if (carried.count(key) || !IsPandocName(key) || value.find('\n') != string::npos) {
+		if (carried.count(key) || !IsPandocName(key) || value.find_first_of("\r\n") != string::npos) {
 			continue;
 		}
 		if (key == "id" && IsPandocName(value)) {
@@ -984,7 +984,8 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 		// Plain paragraph; one with attributes goes in a fenced div (#120). The
 		// fences take no blank lines, so the div reads back as one paragraph.
 		// A text line that opens with `:::` is escaped, so the reader does not
-		// take it for a div fence (#123); cmark reads `\:` as a colon.
+		// take it for a div fence (#123); cmark reads `\:` as a colon. A line ends
+		// at CR as well as LF, as in cmark.
 		const string attrs = RenderPandocAttributes(attributes, {});
 		string text;
 		size_t line_start = 0;
@@ -992,7 +993,7 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 			if (content.compare(line_start, 3, ":::") == 0) {
 				text += '\\';
 			}
-			const size_t nl = content.find('\n', line_start);
+			const size_t nl = content.find_first_of("\r\n", line_start);
 			text += content.substr(line_start, nl == string::npos ? string::npos : nl + 1 - line_start);
 			if (nl == string::npos) {
 				break;

@@ -1818,17 +1818,23 @@ struct LineAttributes {
 // line at column 0 is read: an indented one can belong to a list item, whose
 // blocks this does not reach, and its braces would be lost rather than read.
 static std::string ExtractLineAttributes(const std::string &body, LineAttributes &found) {
+	// A line ends at LF, CR or CRLF, as cmark ends one, so the line numbers here
+	// are cmark's start lines. Each line keeps its ending for the output.
 	std::vector<std::string> lines;
+	std::vector<std::string> endings;
 	{
 		size_t start = 0;
-		while (start <= body.size()) {
-			const size_t nl = body.find('\n', start);
-			if (nl == std::string::npos) {
+		while (true) {
+			const size_t eol = body.find_first_of("\r\n", start);
+			if (eol == std::string::npos) {
 				lines.push_back(body.substr(start));
+				endings.emplace_back();
 				break;
 			}
-			lines.push_back(body.substr(start, nl - start));
-			start = nl + 1;
+			const size_t len = body.compare(eol, 2, "\r\n") == 0 ? 2 : 1;
+			lines.push_back(body.substr(start, eol - start));
+			endings.push_back(body.substr(eol, len));
+			start = eol + len;
 		}
 	}
 	auto is_blank = [](const std::string &l) {
@@ -1897,7 +1903,6 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 	for (size_t idx = 0; idx < lines.size(); idx++) {
 		std::string &line = lines[idx];
 		const int line_no = static_cast<int>(idx) + 1;
-		const bool cr = !line.empty() && line.back() == '\r';
 		const bool prev_para = in_para;
 		in_para = false;
 		size_t indent = 0;
@@ -1921,7 +1926,7 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 						std::string before;
 						std::map<std::string, std::string> attrs;
 						if (indent == 0 && SplitTrailingAttributes(after, before, attrs)) {
-							line = line.substr(0, indent + run) + before + (cr ? "\r" : "");
+							line = line.substr(0, indent + run) + before;
 							found.blocks[line_no] = attrs;
 						}
 						continue;
@@ -1966,7 +1971,7 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 				std::string before;
 				std::map<std::string, std::string> attrs;
 				if (SplitTrailingAttributes(line.substr(hashes), before, attrs)) {
-					line = line.substr(0, hashes) + before + (cr ? "\r" : "");
+					line = line.substr(0, hashes) + before;
 					found.blocks[line_no] = attrs;
 				}
 			}
@@ -2024,9 +2029,7 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 		if (!blank_out[idx]) {
 			out += lines[idx];
 		}
-		if (idx + 1 < lines.size()) {
-			out += '\n';
-		}
+		out += endings[idx];
 	}
 	return out;
 }
