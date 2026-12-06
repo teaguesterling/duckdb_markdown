@@ -149,6 +149,17 @@ struct MarkdownBlock {
 	int32_t block_order;                           // Optional ordering for table storage
 };
 
+// Thrown by ParseBlocks when the attributes its divs copy onto blocks pass the
+// cap. DELIBERATELY NOT A std::exception, as MarkdownFileTooLarge is: the readers
+// skip a file on `catch (const std::exception &)`, and a limit the reader sets is
+// not an unreadable file. Each caller must catch it and raise a user error.
+struct DivAttributeCapExceeded {
+	unsigned long long maximum_bytes;
+	std::string Message() const {
+		return "Markdown div attributes copied onto blocks exceed " + std::to_string(maximum_bytes) + " bytes";
+	}
+};
+
 // Parse document into blocks (block-level AST). When structured_inlines is true,
 // formatted paragraphs/headings emit their rich text as kind='inline' child
 // blocks (bold/italic/code/link/text at level+1) instead of markdown-in-content;

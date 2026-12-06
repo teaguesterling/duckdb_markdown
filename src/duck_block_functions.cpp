@@ -618,7 +618,7 @@ static string RenderPandocAttributes(const Value &attributes, const std::set<str
 		}
 		const string key = kv[0].ToString();
 		const string value = kv[1].ToString();
-		if (carried.count(key) || !IsPandocName(key) || value.find('\n') != string::npos) {
+		if (carried.count(key) || !IsPandocName(key) || value.find_first_of("\r\n") != string::npos) {
 			continue;
 		}
 		if (key == "id" && IsPandocName(value)) {
@@ -957,10 +957,18 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 		}
 		const string attrs = RenderPandocAttributes(attributes, carried);
 		// Text that ends like an attribute list is escaped, so it stays text (#123).
+		// Every `{` the reader can try is escaped, not only the one it takes
+		// first: the next one to the left can parse too, with the escaped brace
+		// in a quoted value. An escaped `{` is not a try, so none is left.
 		string text = content;
-		const size_t brace = markdown_utils::TrailingAttributesStart(text);
-		if (brace != string::npos) {
-			text.insert(brace, "\\");
+		if (markdown_utils::TrailingAttributesStart(content) != string::npos) {
+			text.clear();
+			for (size_t i = 0; i < content.size(); i++) {
+				if (content[i] == '{' && (i == 0 || content[i - 1] == ' ' || content[i - 1] == '\t')) {
+					text += '\\';
+				}
+				text += content[i];
+			}
 		}
 		result = string(heading_level, '#') + " " + text + (attrs.empty() ? "" : " " + attrs) + "\n\n";
 	} else if (element_type == Vocab::TYPE_PLAIN) {
@@ -984,7 +992,8 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 		// Plain paragraph; one with attributes goes in a fenced div (#120). The
 		// fences take no blank lines, so the div reads back as one paragraph.
 		// A text line that opens with `:::` is escaped, so the reader does not
-		// take it for a div fence (#123); cmark reads `\:` as a colon.
+		// take it for a div fence (#123); cmark reads `\:` as a colon. A line ends
+		// at CR as well as LF, as in cmark.
 		const string attrs = RenderPandocAttributes(attributes, {});
 		string text;
 		size_t line_start = 0;
@@ -992,7 +1001,7 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 			if (content.compare(line_start, 3, ":::") == 0) {
 				text += '\\';
 			}
-			const size_t nl = content.find('\n', line_start);
+			const size_t nl = content.find_first_of("\r\n", line_start);
 			text += content.substr(line_start, nl == string::npos ? string::npos : nl + 1 - line_start);
 			if (nl == string::npos) {
 				break;
@@ -2428,7 +2437,12 @@ static void RegisterParseMarkdownToDuckBlocks(ExtensionLoader &loader) {
 				                  result.SetValue(i, Value());
 				                  continue;
 			                  }
-			                  auto blocks = markdown_utils::ParseBlocks(v.ToString(), /*structured_inlines=*/true);
+			                  std::vector<markdown_utils::MarkdownBlock> blocks;
+			                  try {
+				                  blocks = markdown_utils::ParseBlocks(v.ToString(), /*structured_inlines=*/true);
+			                  } catch (const markdown_utils::DivAttributeCapExceeded &e) {
+				                  throw InvalidInputException(e.Message());
+			                  }
 			                  vector<Value> vals;
 			                  vals.reserve(blocks.size());
 			                  for (const auto &b : blocks) {

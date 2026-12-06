@@ -1720,6 +1720,11 @@ size_t TrailingAttributesStart(const std::string &text) {
 // Deeper div openers stay text. Bounds the divs ParseBlocks checks per block.
 static constexpr size_t MAX_DIV_NESTING = 32;
 
+// Every block in a div gets a copy of the div's attributes, so the copies grow
+// as value size times block count: 310 KB of input asked for 1 GB. ParseBlocks
+// refuses a document whose copies pass this total.
+static constexpr size_t MAX_DIV_ATTRIBUTE_COPY = 16 * 1024 * 1024;
+
 // CommonMark HTML block types 1-5: the end marker for a line opening one at
 // `at`, with `opener` set to the opener's length; "" for any other line. Type 1
 // returns "</" and ends at any of its four closing tags.
@@ -1818,17 +1823,23 @@ struct LineAttributes {
 // line at column 0 is read: an indented one can belong to a list item, whose
 // blocks this does not reach, and its braces would be lost rather than read.
 static std::string ExtractLineAttributes(const std::string &body, LineAttributes &found) {
+	// A line ends at LF, CR or CRLF, as cmark ends one, so the line numbers here
+	// are cmark's start lines. Each line keeps its ending for the output.
 	std::vector<std::string> lines;
+	std::vector<std::string> endings;
 	{
 		size_t start = 0;
-		while (start <= body.size()) {
-			const size_t nl = body.find('\n', start);
-			if (nl == std::string::npos) {
+		while (true) {
+			const size_t eol = body.find_first_of("\r\n", start);
+			if (eol == std::string::npos) {
 				lines.push_back(body.substr(start));
+				endings.emplace_back();
 				break;
 			}
-			lines.push_back(body.substr(start, nl - start));
-			start = nl + 1;
+			const size_t len = body.compare(eol, 2, "\r\n") == 0 ? 2 : 1;
+			lines.push_back(body.substr(start, eol - start));
+			endings.push_back(body.substr(eol, len));
+			start = eol + len;
 		}
 	}
 	auto is_blank = [](const std::string &l) {
@@ -1897,7 +1908,6 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 	for (size_t idx = 0; idx < lines.size(); idx++) {
 		std::string &line = lines[idx];
 		const int line_no = static_cast<int>(idx) + 1;
-		const bool cr = !line.empty() && line.back() == '\r';
 		const bool prev_para = in_para;
 		in_para = false;
 		size_t indent = 0;
@@ -1921,7 +1931,7 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 						std::string before;
 						std::map<std::string, std::string> attrs;
 						if (indent == 0 && SplitTrailingAttributes(after, before, attrs)) {
-							line = line.substr(0, indent + run) + before + (cr ? "\r" : "");
+							line = line.substr(0, indent + run) + before;
 							found.blocks[line_no] = attrs;
 						}
 						continue;
@@ -1966,7 +1976,7 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 				std::string before;
 				std::map<std::string, std::string> attrs;
 				if (SplitTrailingAttributes(line.substr(hashes), before, attrs)) {
-					line = line.substr(0, hashes) + before + (cr ? "\r" : "");
+					line = line.substr(0, hashes) + before;
 					found.blocks[line_no] = attrs;
 				}
 			}
@@ -2021,12 +2031,25 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 	std::string out;
 	out.reserve(body.size());
 	for (size_t idx = 0; idx < lines.size(); idx++) {
-		if (!blank_out[idx]) {
+		const bool emits_text = !blank_out[idx] && !lines[idx].empty();
+		// A removed line leaves an empty one, so a CR ending can now sit before an
+		// LF ending, and cmark reads `\r\n` as one line end: it counts one line
+		// fewer, and every later attribute lands one block early. That holds for a
+		// RUN of CR endings too: with two or more emptied or empty lines in a row,
+		// only the last CR joins the LF if it is the only one rewritten, and the
+		// one before it joins the new LF in its turn. LF ends a line as CR does,
+		// so every CR ending written right before an LF ending, with no text
+		// between, is written as LF. A document with no removed line is unchanged:
+		// there a CR before an LF was already one CRLF ending.
+		if (!emits_text && !endings[idx].empty() && endings[idx][0] == '\n') {
+			for (size_t back = out.size(); back > 0 && out[back - 1] == '\r'; back--) {
+				out[back - 1] = '\n';
+			}
+		}
+		if (emits_text) {
 			out += lines[idx];
 		}
-		if (idx + 1 < lines.size()) {
-			out += '\n';
-		}
+		out += endings[idx];
 	}
 	return out;
 }
@@ -2125,6 +2148,7 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 	// open line) keeps the ones open at each block; nesting bounds how many.
 	size_t next_div = 0;
 	std::vector<const DivRange *> open_divs;
+	size_t div_copy_bytes = 0;
 
 	// Parse with cmark-gfm (with extensions for tables)
 	EnsureCmarkExtensionsRegistered();
@@ -2420,6 +2444,11 @@ std::vector<MarkdownBlock> ParseBlocks(const std::string &markdown_str, bool str
 		for (const DivRange *div : open_divs) {
 			if (target) {
 				for (const auto &kv : div->attrs) {
+					div_copy_bytes += kv.first.size() + kv.second.size();
+					if (div_copy_bytes > MAX_DIV_ATTRIBUTE_COPY) {
+						cmark_node_free(doc);
+						throw DivAttributeCapExceeded {static_cast<unsigned long long>(MAX_DIV_ATTRIBUTE_COPY)};
+					}
 					target->attributes[kv.first] = kv.second;
 				}
 			}

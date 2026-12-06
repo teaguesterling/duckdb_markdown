@@ -35,6 +35,12 @@ check-producer:
 check-conformance:
 	python3 scripts/check_conformance.py
 
+# Random documents with mixed CR, LF and CRLF endings, each compared with its LF
+# twin by the whole block output. Fixed seed, so a failure repeats. Needs a BUILD.
+.PHONY: check-line-endings
+check-line-endings:
+	python3 scripts/check_line_ending_twin.py
+
 # HOW TO VERIFY A BRANCH BY HAND, since several registries in these scripts carry
 # a "WATCHED" note saying to re-plant an entry and watch it fire, and none of them
 # said how to look. The rule, learned the expensive way on 2026-09-01:
@@ -75,6 +81,7 @@ check:
 	@fail=""; \
 	for c in "vocabulary:scripts/check_duck_block_vocabulary.py" \
 	         "conformance:scripts/check_conformance.py" \
+	         "line-endings:scripts/check_line_ending_twin.py" \
 	         "producer:scripts/check_against_producer.py"; do \
 	  name=$${c%%:*}; script=$${c##*:}; \
 	  printf '\n=== %s ===\n' "$$name"; \
