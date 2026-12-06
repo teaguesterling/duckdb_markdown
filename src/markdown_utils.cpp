@@ -2031,7 +2031,16 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 	std::string out;
 	out.reserve(body.size());
 	for (size_t idx = 0; idx < lines.size(); idx++) {
-		if (!blank_out[idx]) {
+		const bool emits_text = !blank_out[idx] && !lines[idx].empty();
+		// A removed line leaves an empty one, so a CR ending can now sit before an
+		// LF ending, and cmark reads `\r\n` as one line end: it counts one line
+		// fewer, and every later attribute lands one block early. LF ends a line
+		// as CR does, so that CR is written as LF. A document with no removed line
+		// is unchanged.
+		if (!emits_text && !out.empty() && out.back() == '\r' && !endings[idx].empty() && endings[idx][0] == '\n') {
+			out.back() = '\n';
+		}
+		if (emits_text) {
 			out += lines[idx];
 		}
 		out += endings[idx];
