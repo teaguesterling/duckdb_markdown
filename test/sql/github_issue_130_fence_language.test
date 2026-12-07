@@ -1,0 +1,60 @@
+# name: test/sql/github_issue_130_fence_language.test
+# description: #130 -- a code block's language cannot add attributes or end the fence line
+# group: [sql]
+
+require markdown
+
+statement ok
+CREATE MACRO blk(kd, et, c, lvl, a) AS {kind: kd, element_type: et, content: c, level: lvl, encoding: 'text',
+    attributes: a::MAP(VARCHAR, VARCHAR), element_order: 0};
+
+statement ok
+CREATE MACRO rt(b) AS TABLE
+    SELECT e.* FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md(b))) AS e);
+
+# Only the language's first word goes in the info string.
+query I
+SELECT duck_blocks_to_md([blk('block', 'code', 'x', 1, MAP{'language': 'py {#admin .c}'})])
+ = E'```py\nx\n```\n\n';
+----
+true
+
+# So text after a space in the language does not read back as attributes.
+query III
+SELECT any_value(attributes['language']), any_value(attributes['id']), any_value(attributes['class'])
+FROM rt([blk('block', 'code', 'x', 1, MAP{'language': 'py {#admin .c}'})]);
+----
+py	NULL	NULL
+
+# A CR or LF in the language does not move the fence line into the content.
+query III
+SELECT count(*), any_value(content), any_value(attributes['language'])
+FROM rt([blk('block', 'code', 'x', 1, MAP{'language': E'py\r# Evil'})]);
+----
+1	x	py
+
+query III
+SELECT count(*), any_value(content), any_value(attributes['language'])
+FROM rt([blk('block', 'code', 'x', 1, MAP{'language': E'py\n# Evil'})]);
+----
+1	x	py
+
+# A language that opens with a brace is escaped, so it stays the language.
+query I
+SELECT duck_blocks_to_md([blk('block', 'code', 'x', 1, MAP{'language': '{#admin}'})])
+ = E'```\\{#admin}\nx\n```\n\n';
+----
+true
+
+query II
+SELECT any_value(attributes['language']), any_value(attributes['id'])
+FROM rt([blk('block', 'code', 'x', 1, MAP{'language': '{#admin}'})]);
+----
+{#admin}	NULL
+
+# Real attributes still follow the language.
+query II
+SELECT any_value(attributes['language']), any_value(attributes['id'])
+FROM rt([blk('block', 'code', 'x', 1, MAP{'language': 'py', 'id': 'ok'})]);
+----
+py	ok

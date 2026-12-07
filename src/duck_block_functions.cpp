@@ -1016,7 +1016,17 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 		// a language or attributes with one take a tilde fence, which can. The
 		// fence is one longer than the longest run of its character in the
 		// content, so no line of the content can close it (#122).
+		// The reader takes the language as the info string's first word, so only
+		// that word is written: past a space, tab, CR or LF the language could add
+		// attributes or end the fence line (#130). A language that opens with `{`
+		// would read as an attribute list, so that brace is escaped; cmark reads
+		// `\{` as `{`.
 		string language = GetAttribute(attributes, "language");
+		const size_t word = std::min(language.find_first_not_of(" \t\r\n"), language.size());
+		language = language.substr(word, language.find_first_of(" \t\r\n", word) - word);
+		if (!language.empty() && language[0] == '{') {
+			language = "\\" + language;
+		}
 		const string attrs = RenderPandocAttributes(attributes, {"language", "info_string"});
 		const char fence_char = (language + attrs).find('`') == string::npos ? '`' : '~';
 		size_t longest = 2, run = 0;
