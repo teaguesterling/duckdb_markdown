@@ -1,0 +1,44 @@
+# name: test/sql/duck_block_heading_text_escape.test
+# description: a heading with no inline children is plain text, escaped on the way out
+# group: [sql]
+
+require markdown
+
+# A producer that gives a heading no inline children (panduck, for EPUB and DOCX)
+# carries the title as plain text in `content`. Written raw, `Rc<T>` read back as
+# `Rc`: cmark took `<T>` for an HTML tag. Found by the duckeyefs spike on the Rust book.
+
+# The title survives a round trip
+query I
+SELECT b.content
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  {'kind': 'block', 'element_type': 'heading', 'content': 'Rc<T>, the Reference-Counted Smart Pointer',
+   'level': 1, 'encoding': 'text', 'attributes': map {'heading_level': '1'}, 'element_order': 0}
+])))) AS t(b)
+WHERE b.kind = 'block' AND b.element_type = 'heading';
+----
+Rc<T>, the Reference-Counted Smart Pointer
+
+# Markup characters in a plain title stay text, not emphasis or a link
+query I
+SELECT duck_blocks_to_md([
+  {'kind': 'block', 'element_type': 'heading', 'content': '__init__ * [x] Vec<u8>',
+   'level': 1, 'encoding': 'text', 'attributes': map {'heading_level': '2'}, 'element_order': 0}
+]) = E'## \\_\\_init\\_\\_ \\* \\[x\\] Vec\\<u8>\n\n';
+----
+true
+
+# A heading WITH inline children is rendered from them, unchanged
+query I
+SELECT duck_blocks_to_md(parse_markdown_to_duck_blocks(e'# A `c<T>` [l](u)\n')) = E'# A `c<T>` [l](u)\n\n';
+----
+true
+
+# The id that the reader derives from the title is not written out
+query I
+SELECT duck_blocks_to_md([
+  {'kind': 'block', 'element_type': 'heading', 'content': 'Rc<T> here',
+   'level': 1, 'encoding': 'text', 'attributes': map {'heading_level': '1', 'id': 'rct-here'}, 'element_order': 0}
+]) = E'# Rc\\<T> here\n\n';
+----
+true
