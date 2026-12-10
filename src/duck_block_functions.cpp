@@ -1875,6 +1875,18 @@ static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t beg
 			consumed_children = true;
 		}
 
+		// A heading with NO inline children carries its title as plain text, so it
+		// is escaped like an inline text run. Written raw, an EPUB heading
+		// "Rc<T>, the Reference-Counted Smart Pointer" (panduck gives headings no
+		// inline children) read back as "Rc, the ..." -- cmark took `<T>` for an
+		// HTML tag. Rendered children are already markdown and are not touched.
+		// The heading branch derives its slug by parsing this text, so the slug
+		// sees the title as written.
+		if (kind == Vocab::KIND_BLOCK && element_type == Vocab::TYPE_HEADING && !consumed_children &&
+		    (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
+			content = EscapeMarkdownText(content, false);
+		}
+
 		bool is_inline = (kind == Vocab::KIND_INLINE);
 
 		// Handle inline-to-block transition: add paragraph break
