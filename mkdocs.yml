@@ -7,7 +7,30 @@ theme:
 
 nav:
   - Home: index.md
+  - Recipes:
+    - Overview: recipes/index.md
+    - Query the frontmatter of a folder of notes: recipes/query-the-frontmatter-of-a-folder-of-notes.md
+    - Export query results as Markdown files with frontmatter: recipes/export-query-results-as-markdown-files-with-frontmatter.md
+    - Pull the tables out of documents into one table: recipes/pull-tables-out-of-documents.md
+    - Find broken links in a docs folder: recipes/find-broken-links.md
+    - Split documents into sections and search them: recipes/split-documents-into-sections-for-search.md
   - Document Block Spec: doc_block_spec.md
   - Markdown Implementation: markdown_doc_block.md
   - Ecosystem Integration: ecosystem.md
   - Updating: UPDATING.md
+
+# The RTD build sets the canonical URL; the default is the published site.
+site_url: !ENV [READTHEDOCS_CANONICAL_URL, "https://duckdb-markdown.readthedocs.io/en/latest/"]
+
+plugins:
+  - search
+  - llmstxt:
+      full_output: llms-full.txt
+      sections:
+        Docs:
+          - "*.md"
+          - "**/*.md"
+
+# The requirements file is a build input, not a page.
+exclude_docs: |
+  requirements.txt
