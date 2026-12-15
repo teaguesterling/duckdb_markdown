@@ -279,9 +279,9 @@ string MarkdownReader::ReadMarkdownFile(ClientContext &context, const string &fi
 	//
 	// Throws MarkdownFileTooLarge rather than InvalidInputException so the three
 	// callers can tell a user-configured limit apart from a file they simply could
-	// not read. They skip the latter to keep a glob resilient; they must NOT skip
-	// this one, because the cap is the user's own instruction and silently dropping
-	// the file hides that it was hit. See the type's comment in markdown_reader.hpp.
+	// not read. Each caller raises for both, with a message suited to each; the
+	// cap is the user's own instruction, so it gets its own handler.
+	// See the type's comment in markdown_reader.hpp.
 	if (options.maximum_file_size > 0) {
 		if (file_size > options.maximum_file_size) {
 			// static_cast is REQUIRED, not cosmetic: fs.GetFileSize() returns int64_t

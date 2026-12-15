@@ -555,6 +555,9 @@ jobs:
           test -n "$ext" || { echo "no extension in the artifact"; exit 1; }
           MARKDOWN_EXTENSION="$ext" python3 scripts/check_conformance.py
           MARKDOWN_EXTENSION="$ext" python3 scripts/check_line_ending_twin.py
+          # Needs a non-root user to chmod a file unreadable; hosted runners are
+          # non-root. Under root the script prints SKIP and exits 0.
+          bash scripts/check_unreadable_file.sh "$PWD/ci-bin/duckdb" "$PWD/$ext"
 
   code-quality-check:
     name: Code Quality Check

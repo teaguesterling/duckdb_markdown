@@ -41,6 +41,12 @@ check-conformance:
 check-line-endings:
 	python3 scripts/check_line_ending_twin.py
 
+# An unreadable file must stop read_markdown* and be named. Needs the built duckdb and
+# extension (defaults: build/release). Skips with a message when run as root.
+.PHONY: check-unreadable-file
+check-unreadable-file:
+	bash scripts/check_unreadable_file.sh
+
 # HOW TO VERIFY A BRANCH BY HAND, since several registries in these scripts carry
 # a "WATCHED" note saying to re-plant an entry and watch it fire, and none of them
 # said how to look. The rule, learned the expensive way on 2026-09-01:
@@ -82,10 +88,12 @@ check:
 	for c in "vocabulary:scripts/check_duck_block_vocabulary.py" \
 	         "conformance:scripts/check_conformance.py" \
 	         "line-endings:scripts/check_line_ending_twin.py" \
+	         "unreadable-file:scripts/check_unreadable_file.sh" \
 	         "producer:scripts/check_against_producer.py"; do \
 	  name=$${c%%:*}; script=$${c##*:}; \
 	  printf '\n=== %s ===\n' "$$name"; \
-	  python3 "$$script" || fail="$$fail $$name"; \
+	  case "$$script" in *.sh) run=bash;; *) run=python3;; esac; \
+	  $$run "$$script" || fail="$$fail $$name"; \
 	done; \
 	printf '\n'; \
 	if [ -n "$$fail" ]; then echo "FAILED:$$fail"; exit 1; else echo "all checks passed"; fi

@@ -360,18 +360,13 @@ void MarkdownReader::MarkdownReadDocumentsFunction(ClientContext &context, Table
 			                            static_cast<unsigned long long>(e.file_size),
 			                            static_cast<unsigned long long>(e.maximum_file_size));
 		} catch (const std::exception &e) {
-			// read_markdown STAYS STRICT about everything else, deliberately. An
-			// earlier version of this change made it skip here, to match
-			// read_markdown_sections and read_markdown_blocks -- and broke
-			// markdown_malformed_inputs.test:322, which pins that an invalid-UTF-8
-			// file is "rejected with a catchable user error, not an internal error
-			// and not a crash". This handler never caught only I/O failures; it also
-			// catches content validation, and surfacing that is the tested intent.
-			//
-			// So the three readers agree on the SIZE CAP (handled above, which is
-			// the defect that was reported) and keep their existing dispositions for
-			// everything else. Making them agree on the rest is a separate decision
-			// with its own tests to change.
+			// Any other failure stops the call and names the file, here and in
+			// read_markdown_sections and read_markdown_blocks. An earlier version made
+			// read_markdown skip here; that broke markdown_malformed_inputs.test:322,
+			// which pins that an invalid-UTF-8 file is "rejected with a catchable
+			// user error, not an internal error and not a crash". This handler
+			// catches content validation as well as I/O failures, and surfacing both
+			// is the tested intent.
 			throw InvalidInputException("Error reading Markdown file %s: %s", file_path, e.what());
 		}
 
