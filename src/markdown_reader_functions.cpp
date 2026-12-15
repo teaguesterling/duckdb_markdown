@@ -360,8 +360,11 @@ void MarkdownReader::MarkdownReadDocumentsFunction(ClientContext &context, Table
 			                            static_cast<unsigned long long>(e.file_size),
 			                            static_cast<unsigned long long>(e.maximum_file_size));
 		} catch (const std::exception &e) {
-			// Any other failure stops the call and names the file, here and in
-			// read_markdown_sections and read_markdown_blocks. An earlier version made
+			// An I/O failure stops the call and names the file, here and in
+			// read_markdown_sections and read_markdown_blocks. Invalid UTF-8 is not
+			// the same in all three: read_markdown raises here, naming the file;
+			// read_markdown_sections returns the row; read_markdown_blocks raises
+			// without the file name. An earlier version made
 			// read_markdown skip here; that broke markdown_malformed_inputs.test:322,
 			// which pins that an invalid-UTF-8 file is "rejected with a catchable
 			// user error, not an internal error and not a crash". This handler
