@@ -508,10 +508,12 @@ unique_ptr<FunctionData> MarkdownReader::MarkdownReadSectionsBind(ClientContext 
 			throw InvalidInputException("File %s is too large (%llu bytes, maximum is %llu bytes)", e.file_path,
 			                            static_cast<unsigned long long>(e.file_size),
 			                            static_cast<unsigned long long>(e.maximum_file_size));
-		} catch (const std::exception &) {
-			// Skip files that cannot be read, so one unreadable file does not fail a
-			// glob. A path that does not exist still raises, during resolution.
-			continue;
+		} catch (const std::exception &e) {
+			// An unreadable file stops the call and is named, as in read_markdown
+			// and the html and docx readers. It used to be skipped, so the rows of
+			// that file vanished with no error. A path that does not exist still
+			// raises, during resolution.
+			throw InvalidInputException("Error reading Markdown file %s: %s", file_path, e.what());
 		}
 	}
 
@@ -668,10 +670,12 @@ unique_ptr<FunctionData> MarkdownReader::MarkdownReadBlocksBind(ClientContext &c
 		} catch (const markdown_utils::DivAttributeCapExceeded &e) {
 			// A limit the parser sets, not an unreadable file: raise, naming the file.
 			throw InvalidInputException("File %s: %s", file_path, e.Message());
-		} catch (const std::exception &) {
-			// Skip files that cannot be read, so one unreadable file does not fail a
-			// glob. A path that does not exist still raises, during resolution.
-			continue;
+		} catch (const std::exception &e) {
+			// An unreadable file stops the call and is named, as in read_markdown
+			// and the html and docx readers. It used to be skipped, so the rows of
+			// that file vanished with no error. A path that does not exist still
+			// raises, during resolution.
+			throw InvalidInputException("Error reading Markdown file %s: %s", file_path, e.what());
 		}
 	}
 
