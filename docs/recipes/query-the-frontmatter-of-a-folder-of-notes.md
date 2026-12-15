@@ -1,6 +1,6 @@
 # Query the frontmatter of a folder of notes
 
-Use this to find notes by owner, tag or review date.
+Use this to list the frontmatter of each note as columns. Then filter the rows by owner, tag or review date with a `WHERE` clause.
 
 ## Install
 
@@ -75,6 +75,7 @@ ORDER BY reviewed NULLS FIRST;
 - `md_extract_frontmatter` returns the raw text. The `yaml` extension parses it.
 - `md_extract_metadata` splits each line at the first colon. It returns a list such as `[ops, backup]` as one string.
 - A note without frontmatter gives a row of `NULL` values. It is not dropped.
+- To filter, add a clause before `ORDER BY`, for example `WHERE owner = 'ana'`. A note without frontmatter has a `NULL` owner, so it is dropped by that filter.
 
 Combines with: `yaml`.
 

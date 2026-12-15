@@ -28,8 +28,10 @@ plugins:
       full_output: llms-full.txt
       sections:
         Docs:
-          - "*.md"
-          - "**/*.md"
+          - "index.md"
+          - "markdown_doc_block.md"
+          - "ecosystem.md"
+          - "recipes/*.md"
 
 # The requirements file is a build input, not a page.
 exclude_docs: |

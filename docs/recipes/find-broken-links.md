@@ -46,7 +46,7 @@ SELECT filename, l.line_number, l.url,
        split_part(l.url, '#', 1) AS target,
        nullif(split_part(l.url, '#', 2), '') AS anchor,
        CASE WHEN split_part(l.url, '#', 1) = '' THEN filename   -- same-file anchor
-            ELSE regexp_replace(parse_dirpath(filename) || '/' || split_part(l.url, '#', 1),
+            ELSE regexp_replace(replace(parse_dirpath(filename) || '/' || split_part(l.url, '#', 1), '/./', '/'),
                                 '[^/]+/\.\./', '', 'g')
        END AS resolved
 FROM (SELECT filename, unnest(md_extract_links(content)) AS l
@@ -88,7 +88,8 @@ ORDER BY filename, w.target;
 ## Notes and limits
 
 - `md_extract_links` skips links inside code. `md_extract_wikilinks` does not skip code blocks.
-- The path rewrite handles one `../` step. A link with `../../` is reported as missing, so check those by hand.
+- The path rewrite handles `./` and one `../` step. A link with `../../` is reported as missing, so check those by hand.
+- A link that starts with `/` (for example `/docs/x.md`), a link with a `?query`, and a path with `%20` are also reported as missing, even when the file exists. Check those by hand.
 - Anchors are compared with `section_id`, which follows pandoc's rule.
 
 Tested on DuckDB 2.0.1, markdown 1.11.0 (community build).
