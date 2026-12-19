@@ -38,3 +38,13 @@ SELECT duck_blocks_to_md([
    attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]) = E'*a* `c`\n\n';
 ----
 true
+
+# The first line of a paragraph is a line start too: a leading `#`, `>`, list
+# marker or ordered marker must not open a heading, quote or list.
+query I
+SELECT count(*) FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  {kind: 'block', element_type: 'paragraph', content: E'# x\n> y\n- z\n+ w\n1. v', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
+WHERE b.kind = 'block' AND b.element_type <> 'paragraph';
+----
+0
