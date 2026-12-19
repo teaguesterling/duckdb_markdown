@@ -925,7 +925,10 @@ std::vector<MarkdownSection> ExtractSections(const std::string &markdown_str, in
 		section.title = title_text;
 
 		// Generate stable ID
-		std::string base_id = GenerateSectionId(section.title, id_counts);
+		// The bare slug is counted: the de-duplicated one (`dup-1`) would be counted
+		// as a slug of its own, and a third `dup` would read `dup-1-1` (#112).
+		const std::unordered_map<std::string, int32_t> no_counts;
+		std::string base_id = GenerateSectionId(section.title, no_counts);
 		id_counts[base_id]++;
 		section.id = id_counts[base_id] > 1 ? base_id + "-" + std::to_string(id_counts[base_id] - 1) : base_id;
 
@@ -1874,8 +1877,8 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 	};
 	// A list item or block quote line, or a table's delimiter row: it opens a
 	// container, and a paragraph inside one is not top-level text.
-	auto opens_container = [](const std::string &l, size_t indent) {
-		if (indent >= 4 || indent >= l.size()) {
+	auto opens_container = [](const std::string &l, size_t indent, size_t cols) {
+		if (cols >= 4 || indent >= l.size()) {
 			return false;
 		}
 		auto marker_end = [&](size_t i) {
@@ -1910,12 +1913,17 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 		const int line_no = static_cast<int>(idx) + 1;
 		const bool prev_para = in_para;
 		in_para = false;
+		// `indent` counts the characters of leading space or tab, `cols` the columns
+		// they span: a tab runs to the next multiple of 4, so one tab is already
+		// indented code (#128).
 		size_t indent = 0;
-		while (indent < line.size() && indent < 4 && line[indent] == ' ') {
+		size_t cols = 0;
+		while (indent < line.size() && cols < 4 && (line[indent] == ' ' || line[indent] == '\t')) {
+			cols += line[indent] == ' ' ? 1 : 4 - cols % 4;
 			indent++;
 		}
 		// Code fences, as CommonMark opens and closes them.
-		if (indent < 4 && indent < line.size() && (line[indent] == '`' || line[indent] == '~') && !in_html) {
+		if (cols < 4 && indent < line.size() && (line[indent] == '`' || line[indent] == '~') && !in_html) {
 			const char c = line[indent];
 			size_t run = 0;
 			while (indent + run < line.size() && line[indent + run] == c) {
@@ -1957,7 +1965,7 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 		// The end marker is looked for from the line's start, as cmark does, so
 		// `<!-->` opens and closes a comment. A type 7 line cannot interrupt a
 		// paragraph, so after paragraph text it is text (#124).
-		if (indent < 4 && indent < line.size() && line[indent] == '<') {
+		if (cols < 4 && indent < line.size() && line[indent] == '<') {
 			size_t opener = 0;
 			const std::string end = HtmlBlockEndMarker(line, indent, opener);
 			if (!end.empty() || !prev_para || OpensHtmlBlockType6(line, indent)) {
@@ -2014,12 +2022,21 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 		// taken as HTML, which at worst leaves attribute syntax as text. A div
 		// fence line is removed before cmark sees it, so it is not text either.
 		const bool after_blank = idx == 0 || is_blank(lines[idx - 1]) || blank_out[idx - 1];
-		if (opens_container(line, indent)) {
+		if (opens_container(line, indent, cols)) {
 			in_container = true;
 		} else if (indent == 0 && after_blank && !is_blank(line)) {
 			in_container = false;
 		}
-		const bool not_text = in_container || (indent >= 4 && !prev_para) || only_marker(line, indent, '*', 3) ||
+		// An ATX heading indented 1 to 3 columns is a heading, not paragraph text.
+		bool indented_atx = false;
+		if (indent > 0 && cols < 4 && indent < line.size() && line[indent] == '#') {
+			size_t h = indent;
+			while (h < line.size() && line[h] == '#') {
+				h++;
+			}
+			indented_atx = h - indent <= 6 && (h == line.size() || line[h] == ' ' || line[h] == '\t' || line[h] == '\r');
+		}
+		const bool not_text = in_container || indented_atx || (cols >= 4 && !prev_para) || only_marker(line, indent, '*', 3) ||
 		                      only_marker(line, indent, '_', 3) || only_marker(line, indent, '-', 1) ||
 		                      only_marker(line, indent, '=', 1);
 		in_para =
