@@ -15,18 +15,26 @@ WHERE b.element_type = 'heading';
 0
 
 query I
-SELECT string_agg(b.content, '|') FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+SELECT string_agg(b.content, '' ORDER BY b.element_order) FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
   {kind: 'block', element_type: 'paragraph', content: E'*a* _b_ `c` [d](e)\n# x', level: 1, encoding: 'text',
    attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
 WHERE b.kind = 'inline' AND b.element_type = 'text';
 ----
-*a* _b_ `c` [d](e)|# x
+*a* _b_ `c` [d](e) # x
+
+# No emphasis, code or link element is read back.
+query I
+SELECT count(*) FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  {kind: 'block', element_type: 'paragraph', content: E'*a* _b_ `c` [d](e)\n# x', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
+WHERE b.kind = 'inline' AND b.element_type IN ('italic', 'emphasis', 'code', 'link');
+----
+0
 
 # encoding = 'markdown' stays as written.
 query I
 SELECT duck_blocks_to_md([
   {kind: 'block', element_type: 'paragraph', content: '*a* `c`', level: 1, encoding: 'markdown',
-   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]);
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]) = E'*a* `c`\n\n';
 ----
-*a* `c`
-
+true

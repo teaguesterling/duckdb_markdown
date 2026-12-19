@@ -1882,8 +1882,10 @@ static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t beg
 		// HTML tag. Rendered children are already markdown and are not touched.
 		// The heading branch derives its slug by parsing this text, so the slug
 		// sees the title as written.
-		if (kind == Vocab::KIND_BLOCK && element_type == Vocab::TYPE_HEADING && !consumed_children &&
-		    (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
+		// A paragraph with no inline children is the same case (#127): its text is
+		// literal, so `*a*` or a `# x` line must not be re-read as markup.
+		if (kind == Vocab::KIND_BLOCK && (element_type == Vocab::TYPE_HEADING || element_type == Vocab::TYPE_PARAGRAPH) &&
+		    !consumed_children && (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
 			content = EscapeMarkdownText(content, false);
 		}
 
