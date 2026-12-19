@@ -844,6 +844,27 @@ static string EscapeMarkdownText(const string &content, bool at_line_start) {
 		case '>':
 			escape = line_start;
 			break;
+		case '-':
+		case '+':
+			// A list marker: at a line start, before a space or the line end.
+			escape = line_start && (i + 1 >= content.size() || content[i + 1] == ' ' || content[i + 1] == '\t' ||
+			                        content[i + 1] == '\n' || content[i + 1] == '\r');
+			break;
+		case '.':
+		case ')':
+			// An ordered marker: `1.` or `1)` at a line start, before a space or the line end.
+			escape = i > 0 && i < content.size() && isdigit(static_cast<unsigned char>(content[i - 1])) &&
+			         (i + 1 >= content.size() || content[i + 1] == ' ' || content[i + 1] == '\t' ||
+			          content[i + 1] == '\n' || content[i + 1] == '\r');
+			if (escape) {
+				// only when every character since the line start is a digit (at most 9)
+				size_t j = i;
+				while (j > 0 && isdigit(static_cast<unsigned char>(content[j - 1]))) {
+					j--;
+				}
+				escape = i - j <= 9 && (j == 0 ? at_line_start : content[j - 1] == '\n');
+			}
+			break;
 		default:
 			break;
 		}
@@ -1886,7 +1907,8 @@ static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t beg
 		// literal, so `*a*` or a `# x` line must not be re-read as markup.
 		if (kind == Vocab::KIND_BLOCK && (element_type == Vocab::TYPE_HEADING || element_type == Vocab::TYPE_PARAGRAPH) &&
 		    !consumed_children && (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
-			content = EscapeMarkdownText(content, false);
+			// A paragraph's first character is a line start; a heading's follows `# `.
+			content = EscapeMarkdownText(content, element_type == Vocab::TYPE_PARAGRAPH);
 		}
 
 		bool is_inline = (kind == Vocab::KIND_INLINE);
