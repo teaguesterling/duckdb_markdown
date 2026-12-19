@@ -2034,11 +2034,12 @@ static std::string ExtractLineAttributes(const std::string &body, LineAttributes
 			while (h < line.size() && line[h] == '#') {
 				h++;
 			}
-			indented_atx = h - indent <= 6 && (h == line.size() || line[h] == ' ' || line[h] == '\t' || line[h] == '\r');
+			indented_atx =
+			    h - indent <= 6 && (h == line.size() || line[h] == ' ' || line[h] == '\t' || line[h] == '\r');
 		}
-		const bool not_text = in_container || indented_atx || (cols >= 4 && !prev_para) || only_marker(line, indent, '*', 3) ||
-		                      only_marker(line, indent, '_', 3) || only_marker(line, indent, '-', 1) ||
-		                      only_marker(line, indent, '=', 1);
+		const bool not_text = in_container || indented_atx || (cols >= 4 && !prev_para) ||
+		                      only_marker(line, indent, '*', 3) || only_marker(line, indent, '_', 3) ||
+		                      only_marker(line, indent, '-', 1) || only_marker(line, indent, '=', 1);
 		in_para =
 		    !not_text && !blank_out[idx] && !is_blank(line) && (open_divs.empty() || open_divs.back().first != line_no);
 	}

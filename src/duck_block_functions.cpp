@@ -1905,8 +1905,9 @@ static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t beg
 		// sees the title as written.
 		// A paragraph with no inline children is the same case (#127): its text is
 		// literal, so `*a*` or a `# x` line must not be re-read as markup.
-		if (kind == Vocab::KIND_BLOCK && (element_type == Vocab::TYPE_HEADING || element_type == Vocab::TYPE_PARAGRAPH) &&
-		    !consumed_children && (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
+		if (kind == Vocab::KIND_BLOCK &&
+		    (element_type == Vocab::TYPE_HEADING || element_type == Vocab::TYPE_PARAGRAPH) && !consumed_children &&
+		    (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
 			// A paragraph's first character is a line start; a heading's follows `# `.
 			content = EscapeMarkdownText(content, element_type == Vocab::TYPE_PARAGRAPH);
 		}
