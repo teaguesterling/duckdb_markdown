@@ -918,7 +918,8 @@ static string EscapeMarkdownText(const string &content, bool at_line_start, bool
 			break;
 		case '~':
 			// A fence: three or more at a line start.
-			escape = block_starts && line_start && i + 2 < content.size() && content[i + 1] == '~' && content[i + 2] == '~';
+			escape =
+			    block_starts && line_start && i + 2 < content.size() && content[i + 1] == '~' && content[i + 2] == '~';
 			break;
 		case '=':
 			// A setext underline: a line of `=` only.
@@ -939,14 +940,16 @@ static string EscapeMarkdownText(const string &content, bool at_line_start, bool
 		case '-':
 		case '+':
 			// A list marker: at a line start, before a space or the line end.
-			escape = block_starts && line_start && (i + 1 >= content.size() || content[i + 1] == ' ' || content[i + 1] == '\t' ||
-			                        content[i + 1] == '\n' || content[i + 1] == '\r' ||
-			                        (c == '-' && RestOfLineIsRun(content, i, '-')));
+			escape =
+			    block_starts && line_start &&
+			    (i + 1 >= content.size() || content[i + 1] == ' ' || content[i + 1] == '\t' || content[i + 1] == '\n' ||
+			     content[i + 1] == '\r' || (c == '-' && RestOfLineIsRun(content, i, '-')));
 			break;
 		case '.':
 		case ')':
 			// An ordered marker: `1.` or `1)` at a line start, before a space or the line end.
-			escape = block_starts && i > 0 && i < content.size() && isdigit(static_cast<unsigned char>(content[i - 1])) &&
+			escape = block_starts && i > 0 && i < content.size() &&
+			         isdigit(static_cast<unsigned char>(content[i - 1])) &&
 			         (i + 1 >= content.size() || content[i + 1] == ' ' || content[i + 1] == '\t' ||
 			          content[i + 1] == '\n' || content[i + 1] == '\r');
 			if (escape) {
