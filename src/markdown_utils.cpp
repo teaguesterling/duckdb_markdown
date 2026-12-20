@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <map>
 
 // Include actual Markdown parser headers
@@ -825,6 +826,7 @@ std::vector<MarkdownSection> ExtractSections(const std::string &markdown_str, in
                                              idx_t max_content_length) {
 	std::vector<MarkdownSection> sections;
 	std::unordered_map<std::string, int32_t> id_counts;
+	std::unordered_set<std::string> used_ids;
 
 	if (markdown_str.empty()) {
 		return sections;
@@ -927,10 +929,15 @@ std::vector<MarkdownSection> ExtractSections(const std::string &markdown_str, in
 		// Generate stable ID
 		// The bare slug is counted: the de-duplicated one (`dup-1`) would be counted
 		// as a slug of its own, and a third `dup` would read `dup-1-1` (#112).
+		// An id already given to a section is skipped, so a title that slugs to `dup-1` after
+		// two `dup` sections does not repeat it (#138).
 		const std::unordered_map<std::string, int32_t> no_counts;
 		std::string base_id = GenerateSectionId(section.title, no_counts);
-		id_counts[base_id]++;
-		section.id = id_counts[base_id] > 1 ? base_id + "-" + std::to_string(id_counts[base_id] - 1) : base_id;
+		int32_t n = id_counts[base_id]++;
+		section.id = n > 0 ? base_id + "-" + std::to_string(n) : base_id;
+		while (!used_ids.insert(section.id).second) {
+			section.id = base_id + "-" + std::to_string(++n);
+		}
 
 		// Find parent section and build section path
 		section.parent_id = "";

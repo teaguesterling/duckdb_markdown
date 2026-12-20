@@ -30,7 +30,9 @@ using namespace duckdb_yyjson;
 using Vocab = DuckBlockVocabulary;
 
 // Defined below, used by both the inline and the block renderer.
-static string EscapeMarkdownText(const string &content, bool at_line_start);
+static string EscapeMarkdownText(const string &content, bool at_line_start, bool proven_start = false);
+static string EscapeTextBlockContent(const string &kind, const string &element_type, const string &encoding,
+                                     const string &content);
 
 // Maximum Pandoc inline-nesting depth walked by ExtractPandocText. Guards
 // against unbounded recursion (stack overflow) on adversarially nested JSON.
@@ -786,10 +788,71 @@ string MarkdownDuckBlockFunctions::RenderInlineElementToMarkdown(const string &e
 // RenderBlockElementToMarkdown (helper for block elements)
 //===--------------------------------------------------------------------===//
 
-static string EscapeMarkdownText(const string &content, bool at_line_start) {
+//! True when `line` (a line without its newline) could be a GFM table delimiter row:
+//! only `|`, `-`, `:` and blanks, with at least one `-`.
+static bool IsTableDelimiterLine(const string &content, size_t begin) {
+	bool dash = false;
+	for (size_t k = begin; k < content.size() && content[k] != '\n'; k++) {
+		const char ch = content[k];
+		if (ch == '-') {
+			dash = true;
+		} else if (ch != '|' && ch != ':' && ch != ' ' && ch != '\t' && ch != '\r') {
+			return false;
+		}
+	}
+	return dash;
+}
+
+//! True when everything from `pos` to the end of the line is `c`, then blanks. A line made
+//! of `-` or `=` only is a setext underline or a thematic break.
+static bool RestOfLineIsRun(const string &content, size_t pos, char c) {
+	size_t k = pos;
+	while (k < content.size() && content[k] == c) {
+		k++;
+	}
+	while (k < content.size() && (content[k] == ' ' || content[k] == '\t' || content[k] == '\r')) {
+		k++;
+	}
+	return k >= content.size() || content[k] == '\n';
+}
+
+//! True when content[pos] starts a character or numeric reference: `&name;`, `&#N;`, `&#xH;`.
+static bool StartsEntity(const string &content, size_t pos) {
+	size_t k = pos + 1;
+	if (k >= content.size()) {
+		return false;
+	}
+	size_t digits = 0;
+	if (content[k] == '#') {
+		k++;
+		const bool hex = k < content.size() && (content[k] == 'x' || content[k] == 'X');
+		if (hex) {
+			k++;
+		}
+		while (k < content.size() && (hex ? isxdigit(static_cast<unsigned char>(content[k]))
+		                                  : isdigit(static_cast<unsigned char>(content[k])))) {
+			k++;
+			digits++;
+		}
+		return digits > 0 && digits <= (hex ? 6 : 7) && k < content.size() && content[k] == ';';
+	}
+	while (k < content.size() && isalnum(static_cast<unsigned char>(content[k]))) {
+		k++;
+		digits++;
+	}
+	return digits > 0 && digits <= 32 && k < content.size() && content[k] == ';' &&
+	       isalpha(static_cast<unsigned char>(content[pos + 1]));
+}
+
+// Which text can turn into markup is the CommonMark 0.31 list of block starts (sections 4 and 5:
+// thematic break, ATX and setext heading, indented and fenced code, HTML block, link reference
+// definition, block quote, list item), the GFM table delimiter row, and the inline starts
+// (emphasis, code span, link, raw HTML, entity, backslash escape). Each has a case below.
+static string EscapeMarkdownText(const string &content, bool at_line_start, bool proven_start) {
 	string out;
 	out.reserve(content.size());
 	bool line_start = at_line_start;
+	size_t line_begin = 0;
 	for (size_t i = 0; i < content.size(); i++) {
 		// Four spaces, or one tab, at the start of a line open an INDENTED CODE
 		// BLOCK. A producer that passes source indentation through hands such
@@ -809,7 +872,10 @@ static string EscapeMarkdownText(const string &content, bool at_line_start) {
 		// The first character after the skipped run is still AT a line start, so
 		// line_start stays true across the skip and the '#'/'>' guard below
 		// keeps firing on `"\n    > quoted"`.
-		if (line_start && i > 0) {
+		//
+		// proven_start: the caller KNOWS i == 0 begins a line (a block paragraph), so the
+		// run is dropped there too.
+		if (line_start && (i > 0 || proven_start)) {
 			size_t ws = i;
 			while (ws < content.size() && (content[ws] == ' ' || content[ws] == '\t')) {
 				ws++;
@@ -837,8 +903,25 @@ static string EscapeMarkdownText(const string &content, bool at_line_start) {
 			break;
 		case '<':
 			// Only where it could open a tag or an autolink.
-			escape = i + 1 < content.size() && (isalpha(static_cast<unsigned char>(content[i + 1])) ||
-			                                    content[i + 1] == '/' || content[i + 1] == '!');
+			escape =
+			    i + 1 < content.size() && (isalpha(static_cast<unsigned char>(content[i + 1])) ||
+			                               content[i + 1] == '/' || content[i + 1] == '!' || content[i + 1] == '?');
+			break;
+		case '&':
+			escape = StartsEntity(content, i);
+			break;
+		case '~':
+			// A fence: three or more at a line start.
+			escape = line_start && i + 2 < content.size() && content[i + 1] == '~' && content[i + 2] == '~';
+			break;
+		case '=':
+			// A setext underline: a line of `=` only.
+			escape = line_start && RestOfLineIsRun(content, i, '=');
+			break;
+		case '|':
+		case ':':
+			// A table delimiter row, under a header line.
+			escape = IsTableDelimiterLine(content, line_begin);
 			break;
 		case '#':
 		case '>':
@@ -848,7 +931,8 @@ static string EscapeMarkdownText(const string &content, bool at_line_start) {
 		case '+':
 			// A list marker: at a line start, before a space or the line end.
 			escape = line_start && (i + 1 >= content.size() || content[i + 1] == ' ' || content[i + 1] == '\t' ||
-			                        content[i + 1] == '\n' || content[i + 1] == '\r');
+			                        content[i + 1] == '\n' || content[i + 1] == '\r' ||
+			                        (c == '-' && RestOfLineIsRun(content, i, '-')));
 			break;
 		case '.':
 		case ')':
@@ -873,8 +957,24 @@ static string EscapeMarkdownText(const string &content, bool at_line_start) {
 		}
 		out += c;
 		line_start = (c == '\n');
+		if (line_start) {
+			line_begin = i + 1;
+		}
 	}
 	return out;
+}
+
+//! Text content of a paragraph or heading with no inline children is literal, so it is escaped
+//! the same way wherever it is written: duck_blocks_to_md and duck_block_to_md (#127).
+static string EscapeTextBlockContent(const string &kind, const string &element_type, const string &encoding,
+                                     const string &content) {
+	if (kind == Vocab::KIND_BLOCK && (element_type == Vocab::TYPE_HEADING || element_type == Vocab::TYPE_PARAGRAPH) &&
+	    (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
+		// A paragraph's first character is a line start; a heading's follows `# `.
+		const bool paragraph = element_type == Vocab::TYPE_PARAGRAPH;
+		return EscapeMarkdownText(content, paragraph, paragraph);
+	}
+	return content;
 }
 
 //! Make one table cell safe to place inside a `| ... |` row.
@@ -1905,11 +2005,8 @@ static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t beg
 		// sees the title as written.
 		// A paragraph with no inline children is the same case (#127): its text is
 		// literal, so `*a*` or a `# x` line must not be re-read as markup.
-		if (kind == Vocab::KIND_BLOCK &&
-		    (element_type == Vocab::TYPE_HEADING || element_type == Vocab::TYPE_PARAGRAPH) && !consumed_children &&
-		    (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
-			// A paragraph's first character is a line start; a heading's follows `# `.
-			content = EscapeMarkdownText(content, element_type == Vocab::TYPE_PARAGRAPH);
+		if (!consumed_children) {
+			content = EscapeTextBlockContent(kind, element_type, encoding, content);
 		}
 
 		bool is_inline = (kind == Vocab::KIND_INLINE);
@@ -2184,6 +2281,8 @@ void MarkdownDuckBlockFunctions::RegisterDuckBlockToMdFunction(ExtensionLoader &
 			                          : struct_children[Vocab::ENCODING_IDX].ToString();
 			    Value attributes = struct_children[Vocab::ATTRIBUTES_IDX];
 
+			    // Same escape as duck_blocks_to_md: text content is literal (#127).
+			    content = EscapeTextBlockContent(kind, element_type, encoding, content);
 			    string markdown = RenderDuckBlockToMarkdown(kind, element_type, content, level, encoding, attributes);
 			    result.SetValue(i, Value(markdown));
 		    }
