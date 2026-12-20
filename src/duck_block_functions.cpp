@@ -1085,9 +1085,26 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 			heading_level = 6;
 		// The id is written only when it is not the one the reader derives from
 		// the text; otherwise every heading of every parsed document grows one.
+		// An ATX heading is one line. A line break in its text (a softbreak or linebreak child, or a
+		// newline in plain content) becomes one space, so the text after it cannot start a block:
+		// block-start escapes are not applied inside a heading (#138).
+		string heading_text;
+		heading_text.reserve(content.size());
+		for (size_t i = 0; i < content.size(); i++) {
+			if (content[i] == '\n' || content[i] == '\r') {
+				while (i + 1 < content.size() && (content[i + 1] == '\n' || content[i + 1] == '\r')) {
+					i++;
+				}
+				if (!heading_text.empty() && heading_text.back() != ' ') {
+					heading_text += ' ';
+				}
+			} else {
+				heading_text += content[i];
+			}
+		}
 		std::set<string> carried {Vocab::ATTR_HEADING_LEVEL};
 		const string id = GetAttribute(attributes, "id");
-		if (!id.empty() && id == markdown_utils::HeadingTextSlug(content)) {
+		if (!id.empty() && id == markdown_utils::HeadingTextSlug(heading_text)) {
 			carried.insert("id");
 		}
 		const string attrs = RenderPandocAttributes(attributes, carried);
@@ -1095,14 +1112,14 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 		// Every `{` the reader can try is escaped, not only the one it takes
 		// first: the next one to the left can parse too, with the escaped brace
 		// in a quoted value. An escaped `{` is not a try, so none is left.
-		string text = content;
-		if (markdown_utils::TrailingAttributesStart(content) != string::npos) {
+		string text = heading_text;
+		if (markdown_utils::TrailingAttributesStart(heading_text) != string::npos) {
 			text.clear();
-			for (size_t i = 0; i < content.size(); i++) {
-				if (content[i] == '{' && (i == 0 || content[i - 1] == ' ' || content[i - 1] == '\t')) {
+			for (size_t i = 0; i < heading_text.size(); i++) {
+				if (heading_text[i] == '{' && (i == 0 || heading_text[i - 1] == ' ' || heading_text[i - 1] == '\t')) {
 					text += '\\';
 				}
-				text += content[i];
+				text += heading_text[i];
 			}
 		}
 		result = string(heading_level, '#') + " " + text + (attrs.empty() ? "" : " " + attrs) + "\n\n";
