@@ -309,7 +309,7 @@ SELECT duck_block_to_md({
         {kind: 'inline', element_type: 'text', content: ' for projects.', level: 1, encoding: 'text', attributes: MAP{}, element_order: 2}
     ])::VARCHAR,
     level: NULL,
-    encoding: 'text',
+    encoding: 'markdown',
     attributes: MAP{},
     element_order: 0
 });

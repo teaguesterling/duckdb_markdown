@@ -115,7 +115,8 @@ Declares how `content` should be interpreted:
 
 | Encoding | Description | Use Cases |
 |----------|-------------|-----------|
-| `text` | Plain text, possibly with inline markup | Paragraphs, headings, code |
+| `text` | Plain text; markup characters are literal and are escaped on output | Paragraphs, headings, code |
+| `markdown` | Markdown source, written out unchanged | Paragraphs holding inline markup |
 | `json` | JSON-encoded structured data | Lists, tables, complex structures |
 | `yaml` | YAML-encoded structured data | Frontmatter, metadata |
 | `html` | HTML fragment | Preserved HTML in markdown |
@@ -177,7 +178,7 @@ kind: 'block'
 element_type: 'paragraph'
 content: 'This is a paragraph with **bold** and *italic* text.'
 level: NULL
-encoding: 'text'
+encoding: 'markdown'
 attributes: {}
 ```
 
