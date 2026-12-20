@@ -59,6 +59,6 @@ true
 
 query I
 SELECT duck_block_to_md({kind: 'block', element_type: 'paragraph', content: '*a* # x', level: 1, encoding: 'text',
-   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}) = '\*a\* \# x';
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}) = E'\\*a\\* # x\n\n';
 ----
 true
