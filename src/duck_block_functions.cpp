@@ -30,7 +30,8 @@ using namespace duckdb_yyjson;
 using Vocab = DuckBlockVocabulary;
 
 // Defined below, used by both the inline and the block renderer.
-static string EscapeMarkdownText(const string &content, bool at_line_start, bool proven_start = false);
+static string EscapeMarkdownText(const string &content, bool at_line_start, bool proven_start = false,
+                                 bool block_starts = true);
 static string EscapeTextBlockContent(const string &kind, const string &element_type, const string &encoding,
                                      const string &content);
 
@@ -668,7 +669,7 @@ static string RenderPandocAttributes(const Value &attributes, const std::set<str
 // that was never in the source.
 
 string MarkdownDuckBlockFunctions::RenderInlineElementToMarkdown(const string &element_type, const string &content,
-                                                                 const Value &attributes) {
+                                                                 const Value &attributes, bool block_starts) {
 	if (element_type == Vocab::INLINE_LINK) {
 		// [text](href "title")
 		string href = GetAttribute(attributes, "href");
@@ -711,7 +712,7 @@ string MarkdownDuckBlockFunctions::RenderInlineElementToMarkdown(const string &e
 		// cost is a backslash on a `#` that begins a mid-paragraph run, which
 		// renders as `#` either way; the alternative is a paragraph that silently
 		// becomes a heading on the next parse.
-		return EscapeMarkdownText(content, true);
+		return EscapeMarkdownText(content, true, false, block_starts);
 	} else if (element_type == Vocab::INLINE_SPACE) {
 		// Word separator
 		return " ";
@@ -848,10 +849,14 @@ static bool StartsEntity(const string &content, size_t pos) {
 // thematic break, ATX and setext heading, indented and fenced code, HTML block, link reference
 // definition, block quote, list item), the GFM table delimiter row, and the inline starts
 // (emphasis, code span, link, raw HTML, entity, backslash escape). Each has a case below.
-static string EscapeMarkdownText(const string &content, bool at_line_start, bool proven_start) {
+//
+// block_starts=false is for text that cannot begin a block: heading content (one line after `# `)
+// and anything inside a table cell. Only the inline escapes apply there; a list marker, `#`, `>`,
+// a fence, a rule, a setext underline, a table row or an indent is plain text in such a place.
+static string EscapeMarkdownText(const string &content, bool at_line_start, bool proven_start, bool block_starts) {
 	string out;
 	out.reserve(content.size());
-	bool line_start = at_line_start;
+	bool line_start = block_starts && at_line_start;
 	size_t line_begin = 0;
 	int delimiter_line = -1; // IsTableDelimiterLine for the current line, computed once
 	for (size_t i = 0; i < content.size(); i++) {
@@ -913,35 +918,35 @@ static string EscapeMarkdownText(const string &content, bool at_line_start, bool
 			break;
 		case '~':
 			// A fence: three or more at a line start.
-			escape = line_start && i + 2 < content.size() && content[i + 1] == '~' && content[i + 2] == '~';
+			escape = block_starts && line_start && i + 2 < content.size() && content[i + 1] == '~' && content[i + 2] == '~';
 			break;
 		case '=':
 			// A setext underline: a line of `=` only.
-			escape = line_start && RestOfLineIsRun(content, i, '=');
+			escape = block_starts && line_start && RestOfLineIsRun(content, i, '=');
 			break;
 		case '|':
 		case ':':
 			// A table delimiter row, under a header line.
 			if (delimiter_line < 0) {
-				delimiter_line = IsTableDelimiterLine(content, line_begin) ? 1 : 0;
+				delimiter_line = block_starts && IsTableDelimiterLine(content, line_begin) ? 1 : 0;
 			}
 			escape = delimiter_line == 1;
 			break;
 		case '#':
 		case '>':
-			escape = line_start;
+			escape = block_starts && line_start;
 			break;
 		case '-':
 		case '+':
 			// A list marker: at a line start, before a space or the line end.
-			escape = line_start && (i + 1 >= content.size() || content[i + 1] == ' ' || content[i + 1] == '\t' ||
+			escape = block_starts && line_start && (i + 1 >= content.size() || content[i + 1] == ' ' || content[i + 1] == '\t' ||
 			                        content[i + 1] == '\n' || content[i + 1] == '\r' ||
 			                        (c == '-' && RestOfLineIsRun(content, i, '-')));
 			break;
 		case '.':
 		case ')':
 			// An ordered marker: `1.` or `1)` at a line start, before a space or the line end.
-			escape = i > 0 && i < content.size() && isdigit(static_cast<unsigned char>(content[i - 1])) &&
+			escape = block_starts && i > 0 && i < content.size() && isdigit(static_cast<unsigned char>(content[i - 1])) &&
 			         (i + 1 >= content.size() || content[i + 1] == ' ' || content[i + 1] == '\t' ||
 			          content[i + 1] == '\n' || content[i + 1] == '\r');
 			if (escape) {
@@ -978,9 +983,10 @@ static string EscapeTextBlockContent(const string &kind, const string &element_t
 	// element type), so the escape is not tied to kind == block.
 	if (kind != Vocab::KIND_INLINE && (element_type == Vocab::TYPE_HEADING || element_type == Vocab::TYPE_PARAGRAPH) &&
 	    (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
-		// A paragraph's first character is a line start; a heading's follows `# `.
+		// A paragraph's first character is a line start; a heading's follows `# `, and a heading
+		// cannot hold a block start, so only the inline escapes apply to it (#138).
 		const bool paragraph = element_type == Vocab::TYPE_PARAGRAPH;
-		return EscapeMarkdownText(content, paragraph, paragraph);
+		return EscapeMarkdownText(content, paragraph, paragraph, paragraph);
 	}
 	return content;
 }
@@ -1429,13 +1435,14 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 
 string MarkdownDuckBlockFunctions::RenderDuckBlockToMarkdown(const string &kind, const string &element_type,
                                                              const string &content, int32_t level,
-                                                             const string &encoding, const Value &attributes) {
+                                                             const string &encoding, const Value &attributes,
+                                                             bool block_starts) {
 	if (kind == Vocab::KIND_BLOCK) {
 		// Delegate to block rendering
 		return RenderBlockElementToMarkdown(element_type, content, level, encoding, attributes);
 	} else if (kind == Vocab::KIND_INLINE) {
 		// Use inline rendering
-		return RenderInlineElementToMarkdown(element_type, content, attributes);
+		return RenderInlineElementToMarkdown(element_type, content, attributes, block_starts);
 	} else {
 		// Unknown kind - try to guess based on element_type
 		// Block types
@@ -1447,7 +1454,7 @@ string MarkdownDuckBlockFunctions::RenderDuckBlockToMarkdown(const string &kind,
 			return RenderBlockElementToMarkdown(element_type, content, level, encoding, attributes);
 		}
 		// Assume inline otherwise
-		return RenderInlineElementToMarkdown(element_type, content, attributes);
+		return RenderInlineElementToMarkdown(element_type, content, attributes, block_starts);
 	}
 }
 
@@ -1654,7 +1661,11 @@ static string IndentContinuation(const string &text, const string &marker) {
 // Render [begin, end) of a duck_block list. Recursive, because a `caption` has to
 // be rendered as a unit before it can be decorated -- markdown has no caption
 // syntax, so the alternative is prose no reader can tell from body text.
-static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t begin, idx_t end, int depth) {
+//
+// block_starts is false inside a heading's inline run: the run is not at a line start, so no
+// block-start escape applies to it (#138).
+static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t begin, idx_t end, int depth,
+                                   bool block_starts = true) {
 	string result;
 	bool last_was_inline = false;
 
@@ -2000,7 +2011,8 @@ static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t beg
 		                                   DuckBlockLevel(list_children[i + 1]) > DuckBlockLevel(list_children[i]);
 		if ((content.empty() || heading_with_children) && scope_end > i + 1 && depth < MAX_DUCK_BLOCK_NESTING &&
 		    DuckBlockKind(list_children[i + 1]) == Vocab::KIND_INLINE) {
-			content = RenderDuckBlockRange(list_children, i + 1, scope_end, depth + 1);
+			content = RenderDuckBlockRange(list_children, i + 1, scope_end, depth + 1,
+			                               block_starts && element_type != Vocab::TYPE_HEADING);
 			consumed_children = true;
 		}
 
@@ -2025,7 +2037,7 @@ static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t beg
 		}
 
 		result += MarkdownDuckBlockFunctions::RenderDuckBlockToMarkdown(kind, element_type, content, level, encoding,
-		                                                                attributes);
+		                                                                attributes, block_starts);
 		last_was_inline = is_inline;
 		i = consumed_children ? scope_end : i + 1;
 	}

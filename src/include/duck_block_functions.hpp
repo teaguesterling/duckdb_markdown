@@ -38,7 +38,8 @@ public:
 	 * @return The rendered Markdown string
 	 */
 	static string RenderDuckBlockToMarkdown(const string &kind, const string &element_type, const string &content,
-	                                        int32_t level, const string &encoding, const Value &attributes);
+	                                        int32_t level, const string &encoding, const Value &attributes,
+	                                        bool block_starts = true);
 
 	/**
 	 * @brief Render a list of duck_block structs to Markdown string
@@ -64,7 +65,7 @@ private:
 
 	// Render inline element to markdown
 	static string RenderInlineElementToMarkdown(const string &element_type, const string &content,
-	                                            const Value &attributes);
+	                                            const Value &attributes, bool block_starts = true);
 
 	// Helper to parse JSON list items
 	static vector<string> ParseJsonListItems(const string &content);
