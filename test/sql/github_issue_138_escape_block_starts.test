@@ -79,3 +79,28 @@ a &amp; b
 &#x41;
 &copy; 2026
 AT&T and R&D
+
+# A bare CR ends a line for CommonMark: a block start after it is a block start
+query T
+SELECT rt_types(E'x\r---');
+----
+paragraph
+
+query T
+SELECT rt_types(E'x\r~~~');
+----
+paragraph
+
+# A line of 20000 pipes is escaped in linear time and stays a paragraph
+query T
+SELECT rt_types(repeat('|', 20000));
+----
+paragraph
+
+# An empty kind is rendered as a block, so it is escaped like one
+query T
+SELECT duck_blocks_to_md([{kind: '', element_type: 'paragraph', content: '---', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]) = duck_blocks_to_md([{kind: 'block', element_type: 'paragraph', content: '---', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]);
+----
+true

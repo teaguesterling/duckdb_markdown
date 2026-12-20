@@ -792,11 +792,11 @@ string MarkdownDuckBlockFunctions::RenderInlineElementToMarkdown(const string &e
 //! only `|`, `-`, `:` and blanks, with at least one `-`.
 static bool IsTableDelimiterLine(const string &content, size_t begin) {
 	bool dash = false;
-	for (size_t k = begin; k < content.size() && content[k] != '\n'; k++) {
+	for (size_t k = begin; k < content.size() && content[k] != '\n' && content[k] != '\r'; k++) {
 		const char ch = content[k];
 		if (ch == '-') {
 			dash = true;
-		} else if (ch != '|' && ch != ':' && ch != ' ' && ch != '\t' && ch != '\r') {
+		} else if (ch != '|' && ch != ':' && ch != ' ' && ch != '\t') {
 			return false;
 		}
 	}
@@ -810,10 +810,10 @@ static bool RestOfLineIsRun(const string &content, size_t pos, char c) {
 	while (k < content.size() && content[k] == c) {
 		k++;
 	}
-	while (k < content.size() && (content[k] == ' ' || content[k] == '\t' || content[k] == '\r')) {
+	while (k < content.size() && (content[k] == ' ' || content[k] == '\t')) {
 		k++;
 	}
-	return k >= content.size() || content[k] == '\n';
+	return k >= content.size() || content[k] == '\n' || content[k] == '\r';
 }
 
 //! True when content[pos] starts a character or numeric reference: `&name;`, `&#N;`, `&#xH;`.
@@ -853,6 +853,7 @@ static string EscapeMarkdownText(const string &content, bool at_line_start, bool
 	out.reserve(content.size());
 	bool line_start = at_line_start;
 	size_t line_begin = 0;
+	int delimiter_line = -1; // IsTableDelimiterLine for the current line, computed once
 	for (size_t i = 0; i < content.size(); i++) {
 		// Four spaces, or one tab, at the start of a line open an INDENTED CODE
 		// BLOCK. A producer that passes source indentation through hands such
@@ -921,7 +922,10 @@ static string EscapeMarkdownText(const string &content, bool at_line_start, bool
 		case '|':
 		case ':':
 			// A table delimiter row, under a header line.
-			escape = IsTableDelimiterLine(content, line_begin);
+			if (delimiter_line < 0) {
+				delimiter_line = IsTableDelimiterLine(content, line_begin) ? 1 : 0;
+			}
+			escape = delimiter_line == 1;
 			break;
 		case '#':
 		case '>':
@@ -946,7 +950,7 @@ static string EscapeMarkdownText(const string &content, bool at_line_start, bool
 				while (j > 0 && isdigit(static_cast<unsigned char>(content[j - 1]))) {
 					j--;
 				}
-				escape = i - j <= 9 && (j == 0 ? at_line_start : content[j - 1] == '\n');
+				escape = i - j <= 9 && (j == 0 ? at_line_start : content[j - 1] == '\n' || content[j - 1] == '\r');
 			}
 			break;
 		default:
@@ -956,9 +960,11 @@ static string EscapeMarkdownText(const string &content, bool at_line_start, bool
 			out += '\\';
 		}
 		out += c;
-		line_start = (c == '\n');
+		// A bare CR ends a line for CommonMark too.
+		line_start = (c == '\n' || c == '\r');
 		if (line_start) {
 			line_begin = i + 1;
+			delimiter_line = -1;
 		}
 	}
 	return out;
@@ -968,7 +974,9 @@ static string EscapeMarkdownText(const string &content, bool at_line_start, bool
 //! the same way wherever it is written: duck_blocks_to_md and duck_block_to_md (#127).
 static string EscapeTextBlockContent(const string &kind, const string &element_type, const string &encoding,
                                      const string &content) {
-	if (kind == Vocab::KIND_BLOCK && (element_type == Vocab::TYPE_HEADING || element_type == Vocab::TYPE_PARAGRAPH) &&
+	// Any kind but inline reaches the block renderer (an empty or unknown kind is guessed from the
+	// element type), so the escape is not tied to kind == block.
+	if (kind != Vocab::KIND_INLINE && (element_type == Vocab::TYPE_HEADING || element_type == Vocab::TYPE_PARAGRAPH) &&
 	    (encoding.empty() || encoding == Vocab::ENCODING_TEXT)) {
 		// A paragraph's first character is a line start; a heading's follows `# `.
 		const bool paragraph = element_type == Vocab::TYPE_PARAGRAPH;
