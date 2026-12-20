@@ -1,0 +1,80 @@
+# name: test/sql/github_issue_138_escape_block_starts.test
+# description: #127 -- a text paragraph stays a paragraph for every CommonMark block start, and entities stay literal
+# group: [sql]
+
+require markdown
+
+# Rule followed: CommonMark 0.31 sections 4 (leaf blocks) and 5 (container blocks), plus the
+# GFM table delimiter row. Each text below is a block start when it begins a line.
+# Round trip: duck_blocks_to_md, then parse_markdown_to_duck_blocks. Expected: one paragraph
+# block, and its text unchanged (lines are joined by one space on read back).
+
+statement ok
+CREATE MACRO rt_types(txt) AS (
+  SELECT string_agg(b.element_type, ',' ORDER BY b.element_order)
+  FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+    {kind: 'block', element_type: 'paragraph', content: txt, level: 1, encoding: 'text',
+     attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
+  WHERE b.kind = 'block'
+);
+
+statement ok
+CREATE MACRO rt_text(txt) AS (
+  SELECT string_agg(b.content, '' ORDER BY b.element_order)
+  FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+    {kind: 'block', element_type: 'paragraph', content: txt, level: 1, encoding: 'text',
+     attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
+  WHERE b.kind = 'inline' AND b.element_type IN ('text', 'space', 'softbreak')
+);
+
+# Block type is paragraph for each block start
+query IT
+SELECT i, rt_types(t) FROM (VALUES
+  (1, '---'), (2, '***'), (3, '___'), (4, E'x\n==='), (5, E'x\n---'), (6, E'x\n--'),
+  (7, E'| a | b |\n|---|---|'), (8, E'a | b\n--|--'), (9, E'|a\n:--'), (10, '~~~'), (11, E'~~~\ncode\n~~~'),
+  (12, '    code'), (13, E'\tcode'), (14, E'x\n    code'), (15, '<?php'), (16, '- - -'), (17, '1) x')
+) v(i, t) ORDER BY i;
+----
+1	paragraph
+2	paragraph
+3	paragraph
+4	paragraph
+5	paragraph
+6	paragraph
+7	paragraph
+8	paragraph
+9	paragraph
+10	paragraph
+11	paragraph
+12	paragraph
+13	paragraph
+14	paragraph
+15	paragraph
+16	paragraph
+17	paragraph
+
+# Text is unchanged for the cases that carry no leading whitespace
+query T
+SELECT rt_text(t) FROM (VALUES ('---'), ('~~~'), (E'x\n==='), (E'x\n---'), (E'| a | b |\n|---|---|')) v(t);
+----
+---
+~~~
+x ===
+x ---
+| a | b | |---|---|
+
+# A leading indent is not part of paragraph text on read back
+query T
+SELECT rt_text('    code');
+----
+code
+
+# Entities are literal text: &amp; reads back as the five characters &amp;
+query T
+SELECT rt_text(t) FROM (VALUES ('a &amp; b'), ('&#35;x'), ('&#x41;'), ('&copy; 2026'), ('AT&T and R&D')) v(t);
+----
+a &amp; b
+&#35;x
+&#x41;
+&copy; 2026
+AT&T and R&D

@@ -23,3 +23,24 @@ ORDER BY section.start_line;
 a-1
 a-1-1
 a-1-2
+
+# No two sections share an id, even when a title's slug equals a generated id (#138)
+query T
+SELECT section.section_id
+FROM (SELECT UNNEST(md_extract_sections(E'# Dup\n\na\n\n# Dup\n\nb\n\n# Dup 1\n\nc\n\n# Dup\n\nd\n\n# Dup\n\ne')) AS section)
+ORDER BY section.start_line;
+----
+dup
+dup-1
+dup-1-1
+dup-2
+dup-3
+
+query T
+SELECT section.section_id
+FROM (SELECT UNNEST(md_extract_sections(E'# Dup\n\na\n\n# Dup\n\nb\n\n# Dup-1\n\nc')) AS section)
+ORDER BY section.start_line;
+----
+dup
+dup-1
+dup-1-1
