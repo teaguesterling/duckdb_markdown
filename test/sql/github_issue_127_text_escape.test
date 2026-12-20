@@ -51,7 +51,7 @@ WHERE b.kind = 'block' AND b.element_type <> 'paragraph';
 
 # duck_block_to_md (one block) escapes a text paragraph like duck_blocks_to_md (#138)
 query I
-SELECT duck_block_to_md(b) = trim(duck_blocks_to_md([b]), E'\n')
+SELECT duck_block_to_md(b) = duck_blocks_to_md([b])
 FROM (SELECT {kind: 'block', element_type: 'paragraph', content: E'*a* # x\n---', level: 1, encoding: 'text',
    attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0} AS b);
 ----

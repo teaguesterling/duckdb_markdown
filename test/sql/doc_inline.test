@@ -211,7 +211,7 @@ SELECT duck_block_to_md({
         {kind: 'inline', element_type: 'bold', content: 'important', level: 1, encoding: 'text', attributes: MAP{}, element_order: 1}
     ])::VARCHAR,
     level: NULL,
-    encoding: 'text',
+    encoding: 'markdown',
     attributes: MAP{},
     element_order: 0
 }) LIKE 'This is **important**%';
