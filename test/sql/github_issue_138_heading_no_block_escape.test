@@ -6,7 +6,7 @@ require markdown
 
 # A heading cannot start a list, a quote or another block, so `N.` in its text needs no
 # backslash. The four lines below are the shapes found in real documents: a numbered
-# heading whose text holds a code span or a link, so the reader gives it inline children.
+# heading whose text holds a code span or a bracket pair, so the reader gives it inline children.
 
 statement ok
 CREATE MACRO md_back(txt) AS (
@@ -18,7 +18,7 @@ SELECT i, (md_back(t) = t)::INTEGER FROM (VALUES
   (1, '### 1. Code Intelligence (`ast`)'),
   (2, '### 1. `doc_toc` must migrate'),
   (3, '## 3. Natural Language (`-F`)'),
-  (4, '## 4. Overnight [reading]'),
+  (4, '## 4. Overnight \[reading\]'),
   (5, '## 1. Plain text only'),
   (6, '## 1) Paren marker with `code`')
 ) v(i, t) ORDER BY i;
