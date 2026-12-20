@@ -1,0 +1,33 @@
+# name: test/sql/github_issue_128_html_attr_tab_indent.test
+# description: #128 -- attribute-like text inside raw HTML survives after tab-indented code or an indented ATX heading
+# group: [sql]
+
+require markdown
+
+# cmark opens an HTML block (type 7) at <span> in both cases, so ` {.x}` on the
+# next line is HTML content and must stay.
+
+# A code line indented with a tab is not paragraph text.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'\tcode\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# An ATX heading indented 1 to 3 spaces is not paragraph text.
+query II
+SELECT e.element_type, replace(e.content, E'\n', '|')
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'  # T\n<span>\n# H {.x}\n')) AS e)
+WHERE e.content LIKE '<span>%';
+----
+html	<span>|# H {.x}
+
+# GUARD: after real paragraph text a <span> line is text, and the heading's
+# attribute is read.
+query II
+SELECT e.content, e.attributes['class']
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(E'para\n<span>\n# H {.x}\n')) AS e)
+WHERE e.element_type = 'heading';
+----
+H	x

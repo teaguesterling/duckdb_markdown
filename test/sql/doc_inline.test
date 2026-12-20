@@ -211,7 +211,7 @@ SELECT duck_block_to_md({
         {kind: 'inline', element_type: 'bold', content: 'important', level: 1, encoding: 'text', attributes: MAP{}, element_order: 1}
     ])::VARCHAR,
     level: NULL,
-    encoding: 'text',
+    encoding: 'markdown',
     attributes: MAP{},
     element_order: 0
 }) LIKE 'This is **important**%';
@@ -231,7 +231,7 @@ SELECT duck_blocks_to_md([
          {kind: 'inline', element_type: 'link', content: 'documentation', level: 1, encoding: 'text', attributes: MAP{'href': 'https://docs.example.com'}, element_order: 1},
          {kind: 'inline', element_type: 'text', content: '.', level: 1, encoding: 'text', attributes: MAP{}, element_order: 2}
      ])::VARCHAR,
-     level: NULL, encoding: 'text', attributes: MAP{}, element_order: 1}
+     level: NULL, encoding: 'markdown', attributes: MAP{}, element_order: 1}
 ]) LIKE '%# Welcome%Read the [documentation](https://docs.example.com).%';
 ----
 true

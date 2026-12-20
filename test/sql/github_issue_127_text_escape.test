@@ -1,0 +1,64 @@
+# name: test/sql/github_issue_127_text_escape.test
+# description: #127 -- duck_blocks_to_md escapes encoding='text' paragraph content
+# group: [sql]
+
+require markdown
+
+# Text content is literal. Written raw, `*a* _b_ `c` [d](e)` and a `# x` line
+# read back as emphasis, a code span, a link and a heading.
+query I
+SELECT count(*) FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  {kind: 'block', element_type: 'paragraph', content: E'*a* _b_ `c` [d](e)\n# x', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
+WHERE b.element_type = 'heading';
+----
+0
+
+query I
+SELECT string_agg(b.content, '' ORDER BY b.element_order) FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  {kind: 'block', element_type: 'paragraph', content: E'*a* _b_ `c` [d](e)\n# x', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
+WHERE b.kind = 'inline' AND b.element_type = 'text';
+----
+*a* _b_ `c` [d](e) # x
+
+# No emphasis, code or link element is read back.
+query I
+SELECT count(*) FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  {kind: 'block', element_type: 'paragraph', content: E'*a* _b_ `c` [d](e)\n# x', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
+WHERE b.kind = 'inline' AND b.element_type IN ('italic', 'emphasis', 'code', 'link');
+----
+0
+
+# encoding = 'markdown' stays as written.
+query I
+SELECT duck_blocks_to_md([
+  {kind: 'block', element_type: 'paragraph', content: '*a* `c`', level: 1, encoding: 'markdown',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]) = E'*a* `c`\n\n';
+----
+true
+
+# The first line of a paragraph is a line start too: a leading `#`, `>`, list
+# marker or ordered marker must not open a heading, quote or list.
+query I
+SELECT count(*) FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  {kind: 'block', element_type: 'paragraph', content: E'# x\n> y\n- z\n+ w\n1. v', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
+WHERE b.kind = 'block' AND b.element_type <> 'paragraph';
+----
+0
+
+# duck_block_to_md (one block) escapes a text paragraph like duck_blocks_to_md (#138)
+query I
+SELECT duck_block_to_md(b) = duck_blocks_to_md([b])
+FROM (SELECT {kind: 'block', element_type: 'paragraph', content: E'*a* # x\n---', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0} AS b);
+----
+true
+
+query I
+SELECT duck_block_to_md({kind: 'block', element_type: 'paragraph', content: '*a* # x', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}) = E'\\*a\\* # x\n\n';
+----
+true
