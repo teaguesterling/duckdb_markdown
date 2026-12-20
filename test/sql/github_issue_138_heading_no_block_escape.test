@@ -1,0 +1,68 @@
+# name: test/sql/github_issue_138_heading_no_block_escape.test
+# description: #138 -- a block-start escape is noise inside a heading, so a numbered heading with inline children writes back unchanged
+# group: [sql]
+
+require markdown
+
+# A heading cannot start a list, a quote or another block, so `N.` in its text needs no
+# backslash. The four lines below are the shapes found in real documents: a numbered
+# heading whose text holds a code span or a link, so the reader gives it inline children.
+
+statement ok
+CREATE MACRO md_back(txt) AS (
+  rtrim(duck_blocks_to_md(parse_markdown_to_duck_blocks(txt)), E'\n')
+);
+
+query II
+SELECT i, (md_back(t) = t)::INTEGER FROM (VALUES
+  (1, '### 1. Code Intelligence (`ast`)'),
+  (2, '### 1. `doc_toc` must migrate'),
+  (3, '## 3. Natural Language (`-F`)'),
+  (4, '## 4. Overnight [reading]'),
+  (5, '## 1. Plain text only'),
+  (6, '## 1) Paren marker with `code`')
+) v(i, t) ORDER BY i;
+----
+1	1
+2	1
+3	1
+4	1
+5	1
+6	1
+
+# Text-only heading: `# 1. x` round trips, and the read-back text is `1. x`.
+query T
+SELECT b.content FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  {kind: 'block', element_type: 'heading', content: '1. x', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]))) AS b)
+WHERE b.kind = 'block' AND b.element_type = 'heading';
+----
+1. x
+
+# The same text as an inline run under a heading: no backslash before the marker.
+query T
+SELECT rtrim(duck_blocks_to_md([
+  {kind: 'block', element_type: 'heading', content: '1. x', level: 2, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0},
+  {kind: 'inline', element_type: 'text', content: '1. ', level: 3, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 1},
+  {kind: 'inline', element_type: 'code', content: 'x', level: 3, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 2}]), E'\n');
+----
+## 1. `x`
+
+# Inline escapes stay in a heading: `*`, `[` and a backtick are still markup there.
+query T
+SELECT rtrim(duck_blocks_to_md([
+  {kind: 'block', element_type: 'heading', content: 'a *b* [c]', level: 2, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]), E'\n');
+----
+## a \*b\* \[c\]
+
+# A paragraph keeps its block-start escape (the #127 and #138 rounds).
+query T
+SELECT rtrim(duck_blocks_to_md([
+  {kind: 'block', element_type: 'paragraph', content: '1. x', level: 1, encoding: 'text',
+   attributes: MAP{}::MAP(VARCHAR, VARCHAR), element_order: 0}]), E'\n');
+----
+1\. x
