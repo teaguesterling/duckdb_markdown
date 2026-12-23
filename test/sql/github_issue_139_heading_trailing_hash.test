@@ -51,9 +51,17 @@ SELECT md_back(E'# C #') = E'# C';
 ----
 true
 
-# Blanks after the trailing run do not hide it: the run is still escaped, and the reader keeps it
+# Blanks after the trailing run do not hide it: the run is still escaped, and the reader keeps it.
+# Each row has one exact expected content. The "#" run that is part of the text must survive
+# write then read, so a row that reads back the wrong run (or none) must fail.
+# Row 1: one "#" then spaces. Row 2: two "#" then a space (a longer run must not shrink to one).
+# Row 3: tab before and after the "#" (tab is a blank, so it must not hide the run either).
 query II
-SELECT i, (b.content = 'C #' OR b.content = 'C ##') FROM (VALUES (1, 'C #  '), (2, 'C ## ')) v(i, t),
+SELECT i, b.content = e FROM (VALUES
+    (1, 'C #  ', 'C #'),
+    (2, 'C ## ', 'C ##'),
+    (3, E'C\t#\t', E'C\t#')
+  ) v(i, t, e),
   LATERAL (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
     {'kind': 'block', 'element_type': 'heading', 'content': t,
      'level': 1, 'encoding': 'text', 'attributes': map {'heading_level': '1'}, 'element_order': 0}
@@ -62,3 +70,4 @@ WHERE b.kind = 'block' ORDER BY i;
 ----
 1	true
 2	true
+3	true
