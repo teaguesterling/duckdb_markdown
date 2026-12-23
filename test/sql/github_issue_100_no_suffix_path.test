@@ -1,0 +1,30 @@
+# name: test/sql/github_issue_100_no_suffix_path.test
+# description: #100 -- a path the caller names to a markdown reader, with no file suffix, is read
+# group: [sql]
+
+require markdown
+
+# The caller named a markdown reader, so a name with no suffix at all is no evidence against
+# markdown. This test runs a local file with no suffix, which takes the gate that a name with no
+# suffix passes. A name whose last segment holds a dot is still gated by the suffix.
+
+query I
+SELECT title FROM read_markdown_sections('test/data/vfs_no_suffix') WHERE level = 1;
+----
+No Suffix Doc
+
+query I
+SELECT count(*) FROM read_markdown_blocks('test/data/vfs_no_suffix');
+----
+2
+
+# A suffix that names another format is still refused
+statement error
+SELECT * FROM read_markdown('test/data/vfs_decorated.png@HEAD');
+----
+File is not a markdown file
+
+# The replacement scan keeps the suffix as a gate: a bare no-suffix name in FROM is not claimed
+statement error
+SELECT * FROM 'test/data/vfs_no_suffix';
+----

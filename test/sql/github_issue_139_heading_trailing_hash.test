@@ -1,0 +1,73 @@
+# name: test/sql/github_issue_139_heading_trailing_hash.test
+# description: #139 -- heading text that ends in ' #' keeps the # on a round trip
+# group: [sql]
+
+require markdown
+
+# CommonMark reads a trailing run of # after a space as the heading's closing sequence and drops
+# it. Text that ends that way is escaped on the way out, so it reads back as written.
+
+statement ok
+CREATE MACRO md_back(txt) AS (
+  rtrim(duck_blocks_to_md(parse_markdown_to_duck_blocks(txt)), E'\n')
+);
+
+# Plain-text heading content
+query I
+SELECT duck_blocks_to_md([
+  {'kind': 'block', 'element_type': 'heading', 'content': 'C #',
+   'level': 1, 'encoding': 'text', 'attributes': map {'heading_level': '1'}, 'element_order': 0}
+]) = E'# C \\#\n\n';
+----
+true
+
+# The round trip keeps the text
+query II
+SELECT i, (b.content = t) FROM (VALUES (1, 'C #'), (2, 'a ##'), (3, 'x # #')) v(i, t),
+  LATERAL (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+    {'kind': 'block', 'element_type': 'heading', 'content': t,
+     'level': 2, 'encoding': 'text', 'attributes': map {'heading_level': '2'}, 'element_order': 0}
+  ]))) AS b) s
+WHERE b.element_type = 'heading' ORDER BY i;
+----
+1	true
+2	true
+3	true
+
+# Heading written with inline children
+query I
+SELECT md_back(E'# C \\#') = E'# C \\#';
+----
+true
+
+query I
+SELECT md_back(E'## a \\##') = E'## a \\##';
+----
+true
+
+# A real closing sequence is still dropped, not turned into text
+query I
+SELECT md_back(E'# C #') = E'# C';
+----
+true
+
+# Blanks after the trailing run do not hide it: the run is still escaped, and the reader keeps it.
+# Each row has one exact expected content. The "#" run that is part of the text must survive
+# write then read, so a row that reads back the wrong run (or none) must fail.
+# Row 1: one "#" then spaces. Row 2: two "#" then a space (a longer run must not shrink to one).
+# Row 3: tab before and after the "#" (tab is a blank, so it must not hide the run either).
+query II
+SELECT i, b.content = e FROM (VALUES
+    (1, 'C #  ', 'C #'),
+    (2, 'C ## ', 'C ##'),
+    (3, E'C\t#\t', E'C\t#')
+  ) v(i, t, e),
+  LATERAL (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+    {'kind': 'block', 'element_type': 'heading', 'content': t,
+     'level': 1, 'encoding': 'text', 'attributes': map {'heading_level': '1'}, 'element_order': 0}
+  ]))) AS b) s
+WHERE b.kind = 'block' ORDER BY i;
+----
+1	true
+2	true
+3	true
