@@ -194,8 +194,7 @@ vector<string> MarkdownReader::GetFiles(ClientContext &context, const Value &pat
 
 	for (const auto &file : result) {
 		// Check if the file names a markdown file (tolerating VFS decoration)
-		if (IsMarkdownFileName(fs, file) ||
-		    (named_files.count(file) && LowerExtension(PathFileName(file)).empty())) {
+		if (IsMarkdownFileName(fs, file) || (named_files.count(file) && LowerExtension(PathFileName(file)).empty())) {
 			try {
 				if (fs.FileExists(file)) {
 					markdown_files.push_back(file);

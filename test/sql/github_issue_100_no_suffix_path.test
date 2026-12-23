@@ -5,8 +5,8 @@
 require markdown
 
 # The caller named a markdown reader, so a name with no suffix at all is no evidence against
-# markdown. A registered filesystem (data:, mcp://, pathvariable:) serves such paths; this test
-# uses a local file with no suffix, which takes the same gate.
+# markdown. This test runs a local file with no suffix, which takes the gate that a name with no
+# suffix passes. A name whose last segment holds a dot is still gated by the suffix.
 
 query I
 SELECT title FROM read_markdown_sections('test/data/vfs_no_suffix') WHERE level = 1;

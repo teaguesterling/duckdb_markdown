@@ -1127,11 +1127,16 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 		}
 		// A trailing run of `#` after a space is the closing sequence of an ATX heading, which
 		// the reader drops. The first `#` of the run is escaped, so the text keeps it (#139).
-		size_t run_start = text.size();
+		// Blanks after the run are skipped first: the reader strips them before it looks for the run.
+		size_t run_end = text.size();
+		while (run_end > 0 && (text[run_end - 1] == ' ' || text[run_end - 1] == '\t')) {
+			run_end--;
+		}
+		size_t run_start = run_end;
 		while (run_start > 0 && text[run_start - 1] == '#') {
 			run_start--;
 		}
-		if (run_start < text.size() && (run_start == 0 || text[run_start - 1] == ' ' || text[run_start - 1] == '\t')) {
+		if (run_start < run_end && (run_start == 0 || text[run_start - 1] == ' ' || text[run_start - 1] == '\t')) {
 			text.insert(run_start, "\\");
 		}
 		result = string(heading_level, '#') + " " + text + (attrs.empty() ? "" : " " + attrs) + "\n\n";
