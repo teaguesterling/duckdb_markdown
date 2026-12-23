@@ -1,0 +1,36 @@
+# name: test/sql/duck_block_footnote_body_once.test
+# description: duck_blocks_to_md prints a footnote body once (#110)
+# group: [sql]
+
+require markdown
+
+# A footnote body that an inline `note` already carries must not print a second time: the
+# reader saw the same words twice. Shape: duckdb_panduck#176 (note row + div source_type=footnote).
+statement ok
+CREATE TEMP MACRO mk(k, t, c, lv, a) AS
+  {'kind': k, 'element_type': t, 'content': c, 'level': lv::INTEGER, 'encoding': 'text',
+   'attributes': a::MAP(VARCHAR, VARCHAR), 'element_order': 0};
+
+# footnote referenced by a note: body once; citation body stays (pandoc keeps it)
+query I
+SELECT duck_blocks_to_md([
+  mk('block', 'paragraph', NULL, 1, MAP{}),
+  mk('inline', 'text', 'Text with a note ', 2, MAP{}),
+  mk('inline', 'note', 'The footnote body.', 2, MAP{'id': '1'}),
+  mk('block', 'div', NULL, 1, MAP{'source_type': 'footnote', 'id': '1'}),
+  mk('block', 'paragraph', 'The footnote body.', 2, MAP{}),
+  mk('block', 'div', NULL, 1, MAP{'source_type': 'citation', 'id': 'CIT2002'}),
+  mk('block', 'paragraph', 'The citation body.', 2, MAP{})
+]) = E'Text with a note [^The footnote body.]\n\nThe citation body.\n\n';
+----
+true
+
+# a footnote body that no note references is the only carrier of its words: it stays
+query I
+SELECT duck_blocks_to_md([
+  mk('block', 'paragraph', 'Plain text.', 1, MAP{}),
+  mk('block', 'div', NULL, 1, MAP{'source_type': 'footnote', 'id': '7'}),
+  mk('block', 'paragraph', 'Orphan body.', 2, MAP{})
+]) LIKE '%Orphan body.%';
+----
+true

@@ -1678,6 +1678,26 @@ static string IndentContinuation(const string &text, const string &marker) {
 	return out;
 }
 
+// A `div` with source_type=footnote is the body of the inline `note` that has the same id; the
+// note already prints those words, so the body must not print again (#110). A body that no note
+// references stays, as does every citation body.
+static bool IsFootnoteBodyOfNote(const vector<Value> &list_children, const Value &block_value) {
+	if (GetAttributeOf(block_value, Vocab::ATTR_SOURCE_TYPE) != "footnote") {
+		return false;
+	}
+	const string id = GetAttributeOf(block_value, Vocab::ATTR_ID);
+	if (id.empty()) {
+		return false;
+	}
+	for (const auto &other : list_children) {
+		if (DuckBlockKind(other) == Vocab::KIND_INLINE && DuckBlockElementType(other) == Vocab::INLINE_NOTE &&
+		    GetAttributeOf(other, Vocab::ATTR_ID) == id) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Render [begin, end) of a duck_block list. Recursive, because a `caption` has to
 // be rendered as a unit before it can be decorated -- markdown has no caption
 // syntax, so the alternative is prose no reader can tell from body text.
@@ -1720,6 +1740,12 @@ static string RenderDuckBlockRange(const vector<Value> &list_children, idx_t beg
 		string encoding =
 		    struct_children[Vocab::ENCODING_IDX].IsNull() ? "text" : struct_children[Vocab::ENCODING_IDX].ToString();
 		Value attributes = struct_children[Vocab::ATTRIBUTES_IDX];
+
+		if (kind == Vocab::KIND_BLOCK && element_type == Vocab::TYPE_DIV &&
+		    IsFootnoteBodyOfNote(list_children, block_value)) {
+			i = SkipElementScope(list_children, i, end);
+			continue;
+		}
 
 		// Spec 1.2 made `list` and `blockquote` structural: the container carries
 		// no content of its own and its blocks follow as children by level. The
