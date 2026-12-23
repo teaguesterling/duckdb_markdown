@@ -1,3 +1,4 @@
+#include <set>
 #include "markdown_reader.hpp"
 #include "duckdb_compat.hpp"
 #include "markdown_copy.hpp"
@@ -120,12 +121,16 @@ static bool IsMarkdownFileName(FileSystem &fs, const string &path) {
 vector<string> MarkdownReader::GetFiles(ClientContext &context, const Value &path_value, bool ignore_errors) {
 	auto &fs = FileSystem::GetFileSystem(context);
 	vector<string> result;
+	// Paths the caller named that exist. The reader name is the caller's word that the format is
+	// markdown, so such a path with no suffix at all (`data:,...`, `mcp://x/y`) is not refused (#100).
+	std::set<string> named_files;
 
 	// Helper lambda to handle individual file paths
 	auto processPath = [&](const string &markdown_path) {
 		// First: check if we're dealing with just a single file that exists
 		if (fs.FileExists(markdown_path)) {
 			result.push_back(markdown_path);
+			named_files.insert(markdown_path);
 			return;
 		}
 
@@ -189,7 +194,8 @@ vector<string> MarkdownReader::GetFiles(ClientContext &context, const Value &pat
 
 	for (const auto &file : result) {
 		// Check if the file names a markdown file (tolerating VFS decoration)
-		if (IsMarkdownFileName(fs, file)) {
+		if (IsMarkdownFileName(fs, file) ||
+		    (named_files.count(file) && LowerExtension(PathFileName(file)).empty())) {
 			try {
 				if (fs.FileExists(file)) {
 					markdown_files.push_back(file);

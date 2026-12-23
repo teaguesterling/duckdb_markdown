@@ -1125,6 +1125,15 @@ string MarkdownDuckBlockFunctions::RenderBlockElementToMarkdown(const string &el
 				text += heading_text[i];
 			}
 		}
+		// A trailing run of `#` after a space is the closing sequence of an ATX heading, which
+		// the reader drops. The first `#` of the run is escaped, so the text keeps it (#139).
+		size_t run_start = text.size();
+		while (run_start > 0 && text[run_start - 1] == '#') {
+			run_start--;
+		}
+		if (run_start < text.size() && (run_start == 0 || text[run_start - 1] == ' ' || text[run_start - 1] == '\t')) {
+			text.insert(run_start, "\\");
+		}
 		result = string(heading_level, '#') + " " + text + (attrs.empty() ? "" : " " + attrs) + "\n\n";
 	} else if (element_type == Vocab::TYPE_PLAIN) {
 		// Pandoc's Plain: a text run with NO paragraph semantics, so no blank line
