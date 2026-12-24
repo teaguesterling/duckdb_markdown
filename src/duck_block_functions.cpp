@@ -31,7 +31,7 @@ using Vocab = DuckBlockVocabulary;
 
 // Defined below, used by both the inline and the block renderer.
 static string EscapeMarkdownText(const string &content, bool at_line_start, bool proven_start = false,
-                                 bool block_starts = true);
+                                 bool block_starts = true, bool keep_links = false);
 static string EscapeTextBlockContent(const string &kind, const string &element_type, const string &encoding,
                                      const string &content);
 
@@ -853,7 +853,34 @@ static bool StartsEntity(const string &content, size_t pos) {
 // block_starts=false is for text that cannot begin a block: heading content (one line after `# `)
 // and anything inside a table cell. Only the inline escapes apply there; a list marker, `#`, `>`,
 // a fence, a rule, a setext underline, a table row or an indent is plain text in such a place.
-static string EscapeMarkdownText(const string &content, bool at_line_start, bool proven_start, bool block_starts) {
+// A complete inline link `[text](dest)` starting at content[i], which must be '['. Fills text and
+// dest and returns the index one past the ')', or 0 when there is no such link. The text holds no
+// bracket or line break; the destination holds no space, line break or parenthesis. Both are non-empty.
+static size_t MatchInlineLink(const string &content, size_t i, string &text, string &dest) {
+	size_t j = i + 1;
+	while (j < content.size() && content[j] != ']' && content[j] != '[' && content[j] != '\n' && content[j] != '\r') {
+		j++;
+	}
+	if (j == i + 1 || j + 1 >= content.size() || content[j] != ']' || content[j + 1] != '(') {
+		return 0;
+	}
+	size_t k = j + 2;
+	while (k < content.size() && content[k] != ')' && content[k] != '(' &&
+	       !isspace(static_cast<unsigned char>(content[k]))) {
+		k++;
+	}
+	if (k == j + 2 || k >= content.size() || content[k] != ')') {
+		return 0;
+	}
+	text = content.substr(i + 1, j - i - 1);
+	dest = content.substr(j + 2, k - j - 2);
+	return k + 1;
+}
+
+// keep_links=true is for a heading title: the reader keeps a link's `[text](dest)` source in the title
+// text, so a complete link there is written as a link (its text still escaped). A bare `[x]` is escaped.
+static string EscapeMarkdownText(const string &content, bool at_line_start, bool proven_start, bool block_starts,
+                                 bool keep_links) {
 	string out;
 	out.reserve(content.size());
 	bool line_start = block_starts && at_line_start;
@@ -892,6 +919,16 @@ static string EscapeMarkdownText(const string &content, bool at_line_start, bool
 			}
 		}
 		const char c = content[i];
+		if (keep_links && c == '[' && (i == 0 || content[i - 1] != '!')) {
+			string link_text, link_dest;
+			const size_t end = MatchInlineLink(content, i, link_text, link_dest);
+			if (end > 0) {
+				out += "[" + EscapeMarkdownText(link_text, false, false, false) + "](" + link_dest + ")";
+				i = end - 1;
+				line_start = false;
+				continue;
+			}
+		}
 		bool escape = false;
 		switch (c) {
 		case '\\':
@@ -989,7 +1026,7 @@ static string EscapeTextBlockContent(const string &kind, const string &element_t
 		// A paragraph's first character is a line start; a heading's follows `# `, and a heading
 		// cannot hold a block start, so only the inline escapes apply to it (#138).
 		const bool paragraph = element_type == Vocab::TYPE_PARAGRAPH;
-		return EscapeMarkdownText(content, paragraph, paragraph, paragraph);
+		return EscapeMarkdownText(content, paragraph, paragraph, paragraph, !paragraph);
 	}
 	return content;
 }
