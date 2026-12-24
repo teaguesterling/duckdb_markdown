@@ -1,0 +1,54 @@
+# name: test/sql/duck_block_heading_link_kept.test
+# description: a heading's complete inline link [t](d) is written as a link, not escaped text
+# group: [sql]
+
+require markdown
+
+# The reader gives a heading its title as plain text that still holds the link
+# syntax: "## `code` and [link](x)" reads as content "code and [link](x)". The
+# plain-text heading escape (#135) turned that link into literal `\[link\](x)`.
+
+# The link stays a link after a round trip
+query I
+SELECT duck_blocks_to_md([b]) LIKE '## code and [link](x)%'
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(e'## `code` and [link](x)\n')) AS b)
+WHERE b.kind = 'block' AND b.element_type = 'heading';
+----
+true
+
+# The written heading has no escaped bracket
+query I
+SELECT instr(duck_blocks_to_md([b]), '\[') = 0
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(e'## `code` and [link](x)\n')) AS b)
+WHERE b.kind = 'block' AND b.element_type = 'heading';
+----
+true
+
+# Written text read back again holds a link, not literal brackets
+query I
+SELECT count(*)
+FROM (SELECT unnest(parse_markdown_to_duck_blocks(duck_blocks_to_md([
+  {'kind': 'block', 'element_type': 'heading', 'content': 'code and [link](x)',
+   'level': 1, 'encoding': 'text', 'attributes': map {'heading_level': '2'}, 'element_order': 0}
+]))) ) AS t(b)
+WHERE b.kind = 'inline' AND b.element_type = 'link';
+----
+1
+
+# A bare [x] in a heading is still escaped
+query I
+SELECT duck_blocks_to_md([
+  {'kind': 'block', 'element_type': 'heading', 'content': 'a [x] b',
+   'level': 1, 'encoding': 'text', 'attributes': map {'heading_level': '2'}, 'element_order': 0}
+]) = E'## a \\[x\\] b\n\n';
+----
+true
+
+# A link next to a bare bracket: the link stays, the bare bracket is escaped
+query I
+SELECT duck_blocks_to_md([
+  {'kind': 'block', 'element_type': 'heading', 'content': '[l](u) and [x]',
+   'level': 1, 'encoding': 'text', 'attributes': map {'heading_level': '2'}, 'element_order': 0}
+]) = E'## [l](u) and \\[x\\]\n\n';
+----
+true
